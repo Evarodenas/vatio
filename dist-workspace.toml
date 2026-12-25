@@ -22,5 +22,7 @@ targets = [
 install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
+# Rehearsal: build everything on this pull request (take out before merging)
+pr-run-mode = "upload"
 # Sign release artifacts with GitHub build provenance
 github-attestations = true
