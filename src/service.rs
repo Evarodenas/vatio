@@ -31,10 +31,11 @@ const OUTLOOK_ESTIMATED_DAYS: usize = 5;
 /// How many days before today an outlook may reach back for days to estimate from:
 /// twelve Sundays reach twelve weeks back.
 const OUTLOOK_LOOKBACK_DAYS: i64 = 90;
-/// The longest span of past days an outlook asks for in one request. REData refuses
-/// hourly ranges much longer than a month: on the live API a 120-day range got HTTP
-/// 400, and 31 days was fine.
-const OUTLOOK_REQUEST_DAYS: i64 = 31;
+/// The longest span of past days an outlook asks for in one request. REData refuses an
+/// hourly range that reaches a calendar month past its first day: on the live API
+/// (2026-12-25), 5 February to 4 March was fine and to 5 March got HTTP 400, as did
+/// 24 November to 24 December. Four weeks fit whatever the month.
+const OUTLOOK_REQUEST_DAYS: i64 = 28;
 
 /// How to construct the service.
 #[derive(Debug, Clone, Default)]

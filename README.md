@@ -114,7 +114,7 @@ average of two means of that hour over published days of the same kind: one over
 last 4 and one over the last 12, which include the 4, counting today and tomorrow when
 they are published. The figures marked `estimated` are vatio's own, not Red Eléctrica
 data: look again once the day is published. Twelve Sundays reach twelve weeks back, so
-the first run fetches up to 90 past days, in at most three requests; they are cached
+the first run fetches up to 90 past days, in at most four requests; they are cached
 like any other day, so later runs do not ask for them again.
 
 In a backtest over 1,877 evenings (October 2021 to November 2026), choosing the day and

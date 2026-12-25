@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use jiff::{Timestamp, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, Request, ResponseTemplate,
@@ -1676,8 +1676,9 @@ const SUNDAYS_TO_22: [&str; 12] = [
 
 /// The real hourly PVPC prices for 1 September to 27 November 2026, in REData's shape.
 /// Every request to the price widget that no other mock answers gets the part of them
-/// that lies inside the range it asks for. A range of more than 31 days gets what the
-/// live API gave for one of 120 days, HTTP 400, which fails the run and its test.
+/// that lies inside the range it asks for. A range that reaches a calendar month past its
+/// first day gets what the live API gives for one, HTTP 400, which fails the run and its
+/// test.
 async fn serve_real_prices(env: &Env) {
     let prices = fixture("redata_prices_pvpc_2026-09-01_11-27.json");
     let refusal = fixture("redata_error_bad_request_400.json");
@@ -1690,8 +1691,8 @@ async fn serve_real_prices(env: &Env) {
                 value[..10].to_owned()
             };
             let (first, last) = (day("start_date"), day("end_date"));
-            let span = last.parse::<Date>().unwrap() - first.parse::<Date>().unwrap();
-            if span.get_days() + 1 > 31 {
+            let month_on = first.parse::<Date>().unwrap() + 1.month();
+            if last.parse::<Date>().unwrap() >= month_on {
                 return ResponseTemplate::new(400).set_body_json(&refusal);
             }
             let mut body = prices.clone();
@@ -1828,20 +1829,19 @@ async fn outlook_searches_published_and_estimated_days_on_real_prices() {
 
     // A cold cache costs five requests: today, tomorrow, and three for the past days
     // to estimate from. Twelve Sundays reach back to 6 September, 81 days before
-    // today, and REData refuses hourly ranges much longer than a month, so no request
-    // covers more than 31 days. Each ends at the newest day still wanted and starts
-    // at the oldest one within reach. The first brings all twelve weekdays and four
-    // Saturdays and Sundays, so the other two are for the eight Saturdays and Sundays
-    // still to find: they start on a Saturday and end on a Sunday, and the last goes
-    // back to the first Saturday of the 90 days before today.
+    // today, and REData refuses hourly ranges that reach a calendar month past their
+    // first day, so no request covers more than 28 days. Each ends at the newest day
+    // still wanted and starts at the oldest one within reach. The first brings all
+    // twelve weekdays and four Saturdays and Sundays, so the other two are for the eight
+    // Saturdays and Sundays still to find: they start on a Saturday and end on a Sunday.
     assert_eq!(
         queries(&env).await,
         [
             "start_date=2026-11-26T00:00&end_date=2026-11-26T23:59&time_trunc=hour",
             "start_date=2026-11-27T00:00&end_date=2026-11-27T23:59&time_trunc=hour",
-            "start_date=2026-10-26T00:00&end_date=2026-11-25T23:59&time_trunc=hour",
-            "start_date=2026-09-26T00:00&end_date=2026-10-25T23:59&time_trunc=hour",
-            "start_date=2026-08-29T00:00&end_date=2026-09-20T23:59&time_trunc=hour",
+            "start_date=2026-10-29T00:00&end_date=2026-11-25T23:59&time_trunc=hour",
+            "start_date=2026-10-03T00:00&end_date=2026-10-25T23:59&time_trunc=hour",
+            "start_date=2026-09-05T00:00&end_date=2026-09-27T23:59&time_trunc=hour",
         ]
     );
     let sources = doc["sources"].as_array().unwrap();
@@ -1977,6 +1977,17 @@ async fn outlook_takes_any_duration_and_its_best_window_may_cross_midnight() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn outlook_never_asks_for_a_range_the_live_api_refuses() {
+    // On this evening the 31 days before today start on 26 September, and the live API
+    // answers HTTP 400 to 26 September to 26 October: September has 30 days.
+    let mut env = Env::new("outlook-range").await;
+    env.now = "2026-10-27T21:30:00Z";
+    serve_real_prices(&env).await;
+    let (code, _, err) = env.json(&["outlook", "3h"]).await;
+    assert_eq!((code, err), (0, Value::Null));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn outlook_asks_only_for_the_past_days_its_estimates_need() {
     // 22:30 on Saturday 21 November, with Sunday published: the five days after are
     // Monday to Friday, and the twelve weekdays to estimate them from are all in the
@@ -1993,7 +2004,7 @@ async fn outlook_asks_only_for_the_past_days_its_estimates_need() {
         [
             "start_date=2026-11-21T00:00&end_date=2026-11-21T23:59&time_trunc=hour",
             "start_date=2026-11-22T00:00&end_date=2026-11-22T23:59&time_trunc=hour",
-            "start_date=2026-10-21T00:00&end_date=2026-11-20T23:59&time_trunc=hour",
+            "start_date=2026-10-26T00:00&end_date=2026-11-20T23:59&time_trunc=hour",
         ]
     );
     let monday = &doc["days"][2];
