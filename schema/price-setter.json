@@ -1,0 +1,235 @@
+{
+  "$defs": {
+    "BidSide": {
+      "enum": [
+        "sale",
+        "purchase"
+      ],
+      "type": "string"
+    },
+    "Country": {
+      "oneOf": [
+        {
+          "enum": [
+            "spain",
+            "portugal"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Morocco, Andorra, or a unit OMIE's unit file does not place.",
+          "type": "string"
+        }
+      ]
+    },
+    "FileSource": {
+      "description": "Where the data came from. Cite OMIE when you reuse it.",
+      "properties": {
+        "cached": {
+          "description": "True when served from the local cache instead of the network.",
+          "type": "boolean"
+        },
+        "fetched_at": {
+          "description": "RFC 3339 timestamp carrying the Europe/Madrid UTC offset",
+          "format": "date-time",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "fetched_at",
+        "cached"
+      ],
+      "type": "object"
+    },
+    "MarginBid": {
+      "description": "A bid at the margin: made at exactly the final price and accepted only in part.",
+      "properties": {
+        "accepted_mw": {
+          "format": "double",
+          "type": "number"
+        },
+        "complex": {
+          "description": "Part of an order that also depends on recovering a fixed cost over the day.",
+          "type": "boolean"
+        },
+        "country": {
+          "$ref": "#/$defs/Country"
+        },
+        "name": {
+          "description": "OMIE's description of the unit. It is not the name of the company that owns it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offered_mw": {
+          "format": "double",
+          "type": "number"
+        },
+        "side": {
+          "$ref": "#/$defs/BidSide",
+          "description": "A price can be set by a buyer as well as by a seller."
+        },
+        "unit": {
+          "description": "OMIE's code for the bidding unit.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit",
+        "name",
+        "country",
+        "side",
+        "offered_mw",
+        "accepted_mw",
+        "complex"
+      ],
+      "type": "object"
+    },
+    "Outcome": {
+      "oneOf": [
+        {
+          "const": "one_bid",
+          "description": "Exactly one bidding unit was at the margin.",
+          "type": "string"
+        },
+        {
+          "const": "several_bids",
+          "description": "Several units bid the same price and shared the margin; no single one set it.",
+          "type": "string"
+        },
+        {
+          "const": "no_bid",
+          "description": "No simple or complex bid from this side of the French border was accepted in\npart. With `shared_with_france`, the price was most likely set beyond it.",
+          "type": "string"
+        }
+      ]
+    },
+    "OutcomeCounts": {
+      "description": "How many intervals had each outcome.",
+      "properties": {
+        "no_bid": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "one_bid": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "several_bids": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "one_bid",
+        "several_bids",
+        "no_bid"
+      ],
+      "type": "object"
+    },
+    "SetterInterval": {
+      "description": "One quarter-hour `[start, end)` of the auction.",
+      "properties": {
+        "bids": {
+          "description": "The bids at the margin, largest accepted volume first.",
+          "items": {
+            "$ref": "#/$defs/MarginBid"
+          },
+          "type": "array"
+        },
+        "end": {
+          "description": "RFC 3339 timestamp carrying the Europe/Madrid UTC offset",
+          "format": "date-time",
+          "type": "string"
+        },
+        "eur_per_mwh": {
+          "description": "Spain's day-ahead price as published by OMIE.",
+          "format": "double",
+          "type": "number"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "shared_with_france": {
+          "description": "The link with France had room left both ways, so the two sides had one price and\na French bid, which these files do not show, may have been at the margin too.",
+          "type": "boolean"
+        },
+        "shared_with_portugal": {
+          "description": "Portugal had the same price.",
+          "type": "boolean"
+        },
+        "start": {
+          "description": "RFC 3339 timestamp carrying the Europe/Madrid UTC offset",
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "eur_per_mwh",
+        "outcome",
+        "bids",
+        "shared_with_france",
+        "shared_with_portugal"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Who set the wholesale price in each quarter-hour of a day.",
+  "properties": {
+    "counts": {
+      "$ref": "#/$defs/OutcomeCounts"
+    },
+    "day": {
+      "type": "string"
+    },
+    "intervals": {
+      "items": {
+        "$ref": "#/$defs/SetterInterval"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "const": "vatio.price-setter/v1",
+      "type": "string"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/FileSource"
+      },
+      "type": "array"
+    },
+    "timezone": {
+      "type": "string"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "day",
+    "timezone",
+    "counts",
+    "intervals",
+    "warnings",
+    "sources"
+  ],
+  "title": "PriceSetter",
+  "type": "object"
+}
