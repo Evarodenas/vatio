@@ -289,6 +289,7 @@ async fn unpublished_tomorrow_is_exit_3_with_a_structured_error() {
         (3, &Value::Null),
         "nothing on stdout when it fails"
     );
+    assert_eq!(err["schema"], "vatio.error/v1");
     assert_eq!(err["error"]["code"], "not_available");
     assert_eq!(err["error"]["retryable"], true);
     assert_eq!(
@@ -1250,6 +1251,75 @@ async fn a_series_with_holes_is_incomplete_and_never_cached() {
         2,
         "an incomplete day is fetched again, not cached"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_part_of_a_day_says_so() {
+    let env = Env::new("partial").await;
+    // Only the last six hours of today have arrived; the clock reads 19:40.
+    let mut pvpc = values("2026-11-26", 3600, |i| 100.0 + i as f64);
+    pvpc.drain(..18);
+    env.publish("2026-11-26", envelope(pvpc, vec![])).await;
+    env.unpublished("2026-11-27").await;
+
+    let partly = "prices for 2026-11-26 are only partly published; the hours missing were left out";
+    for args in [&["now"][..], &["cheapest", "1h"]] {
+        let (code, doc, _) = env.json(args).await;
+        assert_eq!((code, &doc["warnings"]), (0, &json!([partly])), "{args:?}");
+        let human = env.run(args).await;
+        assert!(String::from_utf8(human.stdout).unwrap().contains(partly));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn now_tells_a_next_price_it_could_not_check_from_one_not_published() {
+    let mut env = Env::new("next").await;
+    env.now = "2026-11-26T22:30:00Z"; // 23:30, the last hour of the day
+    env.publish("2026-11-26", day_body("2026-11-26", &THURSDAY))
+        .await;
+    // Nothing is served for tomorrow, so asking for it fails.
+    let (code, doc, _) = env.json(&["now"]).await;
+    assert_eq!((code, &doc["next"]), (0, &Value::Null));
+    let warning = doc["warnings"][0].as_str().unwrap();
+    assert!(
+        warning.starts_with("could not check prices for 2026-11-27: "),
+        "{warning}"
+    );
+
+    env.unpublished("2026-11-27").await;
+    let (code, doc, _) = env.json(&["now"]).await;
+    assert_eq!((code, &doc["next"]), (0, &Value::Null));
+    assert_eq!(doc["warnings"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn now_does_not_call_a_later_interval_the_next_one() {
+    let mut env = Env::new("next-gap").await;
+    env.now = "2026-11-26T22:30:00Z";
+    env.publish("2026-11-26", day_body("2026-11-26", &THURSDAY))
+        .await;
+    // Tomorrow has arrived without its first hour.
+    let mut pvpc = values("2026-11-27", 3600, |_| 90.0);
+    pvpc.remove(0);
+    env.publish("2026-11-27", envelope(pvpc, vec![])).await;
+    let (code, doc, _) = env.json(&["now"]).await;
+    assert_eq!((code, &doc["next"]), (0, &Value::Null));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn schemas_use_only_standard_integer_formats() {
+    // MCP clients log a warning for every format they do not know.
+    let env = Env::new("formats").await;
+    let mut requests = mcp_initialize().to_vec();
+    requests.push(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let tools = mcp_session(&env, requests).await;
+    let schemas = env.run(&["schema"]).await.stdout;
+    for text in [
+        json!(tools).to_string(),
+        String::from_utf8(schemas).unwrap(),
+    ] {
+        assert!(!text.contains("uint"), "{text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -48,7 +48,7 @@
           "type": "string"
         },
         "starts_in_minutes": {
-          "description": "Minutes from now until this window begins (0 = start immediately).",
+          "description": "Minutes from the current minute (see `at`) until this window begins (0 = start\nimmediately).",
           "format": "int64",
           "type": "integer"
         }
@@ -169,6 +169,11 @@
       "description": "Always `peninsula`.",
       "type": "string"
     },
+    "at": {
+      "description": "The instant this answer was produced.",
+      "format": "date-time",
+      "type": "string"
+    },
     "best": {
       "$ref": "#/$defs/PriceWindow",
       "description": "The cheapest window."
@@ -238,6 +243,7 @@
     "schema",
     "market",
     "area",
+    "at",
     "timezone",
     "duration_minutes",
     "searched",

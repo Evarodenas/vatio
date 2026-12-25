@@ -156,7 +156,6 @@
     },
     "resolution_minutes": {
       "description": "Length of each interval in minutes: 60 for PVPC; 15 for spot (60 for spot days\nbefore October 2025, when that market was hourly).",
-      "format": "uint32",
       "minimum": 0,
       "type": "integer"
     },
