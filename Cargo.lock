@@ -1863,6 +1863,7 @@ dependencies = [
  "anstyle",
  "clap",
  "clap_complete",
+ "getrandom 0.4.3",
  "jiff",
  "reqwest",
  "rmcp",

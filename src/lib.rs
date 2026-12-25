@@ -11,6 +11,7 @@ pub mod cache;
 pub mod error;
 pub mod grid;
 pub mod mcp;
+pub mod meter;
 pub mod model;
 pub mod outlook;
 pub mod redata;
@@ -18,6 +19,8 @@ pub mod render;
 pub mod service;
 pub mod text;
 pub mod time;
+pub mod trial;
+pub mod trial_render;
 pub mod window;
 
 pub use error::{Error, Result};
