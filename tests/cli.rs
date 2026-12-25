@@ -1977,6 +1977,22 @@ async fn outlook_takes_any_duration_and_its_best_window_may_cross_midnight() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn outlook_says_so_when_a_published_day_has_holes() {
+    let mut env = Env::new("outlook-partial").await;
+    env.now = OUTLOOK_NOW;
+    serve_real_prices(&env).await;
+    let mut pvpc = values("2026-11-27", 3600, |_| 90.0);
+    pvpc.remove(5);
+    env.publish("2026-11-27", envelope(pvpc, vec![])).await;
+    let (code, doc, _) = env.json(&["outlook", "3h"]).await;
+    assert_eq!(code, 0);
+    assert_eq!(
+        doc["warnings"],
+        json!(["prices for 2026-11-27 are only partly published; the hours missing were left out"])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn outlook_never_asks_for_a_range_the_live_api_refuses() {
     // On this evening the 31 days before today start on 26 September, and the live API
     // answers HTTP 400 to 26 September to 26 October: September has 30 days.

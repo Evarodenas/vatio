@@ -384,6 +384,11 @@ impl Vatio {
                 err.message()
             )),
         }
+        for (day, d) in &known {
+            if !d.complete {
+                warnings.push(partly_published(*day));
+            }
+        }
         let published: Vec<Date> = known.keys().copied().collect();
         let last = published.last().copied().unwrap_or(today);
         // Estimated days: the ones that follow the last published day.
