@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::{
     error::Error,
-    model::{Cheapest, Grid, Market, Now, Outlook, Prices},
+    model::{Cheapest, Grid, Market, Now, Outlook, Prices, standard_formats},
     service::{CheapestQuery, Vatio},
     time,
 };
@@ -34,7 +34,7 @@ tomorrow, call get_price_outlook: beyond the published days it searches vatio's 
 (averages of recent days of the same kind, not Red Eléctrica data), and every window it returns is \
 labelled 'published' or 'estimated'; say which when you report one. When you report a figure, name \
 the source and its updated_at from the result's `sources`. When a tool fails, its result text is \
-JSON: {\"error\":{\"code\",\"message\",\"hint\",\"retryable\"}}; malformed arguments are rejected \
+JSON: {\"schema\",\"error\":{\"code\",\"message\",\"hint\",\"retryable\"}}; malformed arguments are rejected \
 before the tool runs, with a plain message. Code 'blocked' means the provider's bot protection \
 refused a valid request at random: wait a few seconds and call again.";
 
@@ -59,6 +59,7 @@ pub struct NowArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = standard_formats)]
 pub struct CheapestArgs {
     /// How long the run lasts, in whole minutes (1 to 1440). Example: 180 for a 3-hour cycle.
     #[schemars(range(min = 1, max = 1440))]
@@ -80,6 +81,7 @@ pub struct CheapestArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = standard_formats)]
 pub struct OutlookArgs {
     /// How long the run lasts, in whole minutes (1 to 1440). Example: 180 for a 3-hour cycle.
     #[schemars(range(min = 1, max = 1440))]

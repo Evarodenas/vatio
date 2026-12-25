@@ -15,6 +15,21 @@ pub const SCHEMA_NOW: &str = "vatio.now/v1";
 pub const SCHEMA_CHEAPEST: &str = "vatio.cheapest/v1";
 pub const SCHEMA_GRID: &str = "vatio.grid/v1";
 pub const SCHEMA_OUTLOOK: &str = "vatio.outlook/v1";
+pub const SCHEMA_ERROR: &str = "vatio.error/v1";
+
+/// Drop the `uint32` format schemars writes for a `u32`. It is not a standard JSON
+/// Schema format, and MCP clients that check results against the declared schema log a
+/// warning for each one. `type` and `minimum` already say what the value is.
+pub(crate) fn standard_formats(schema: &mut schemars::Schema) {
+    let properties = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut);
+    for property in properties.into_iter().flat_map(serde_json::Map::values_mut) {
+        if property.get("format").is_some_and(|f| f == "uint32") {
+            property.as_object_mut().map(|p| p.remove("format"));
+        }
+    }
+}
 
 /// Prices come from the mainland (peninsular) system.
 pub const AREA_PRICES: &str = "peninsula";
@@ -152,6 +167,7 @@ pub struct PriceStats {
 
 /// Prices for one Europe/Madrid calendar day.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[schemars(transform = standard_formats)]
 pub struct Prices {
     /// Always `vatio.prices/v1`.
     #[schemars(extend("const" = SCHEMA_PRICES))]
@@ -189,6 +205,7 @@ pub enum Level {
 
 /// The price in force right now, in the context of today.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[schemars(transform = standard_formats)]
 pub struct Now {
     /// Always `vatio.now/v1`.
     #[schemars(extend("const" = SCHEMA_NOW))]
@@ -204,15 +221,18 @@ pub struct Now {
     pub timezone: &'static str,
     /// The interval containing `at`.
     pub current: PricePoint,
-    /// The interval that follows, if published.
+    /// The interval that follows. Null when it is not published yet, or could not be
+    /// checked (see `warnings`).
     pub next: Option<PricePoint>,
     /// 1 = cheapest interval of today; equal prices share the better rank.
     pub rank: u32,
-    /// Number of intervals today (`rank` is out of this).
+    /// Number of intervals today with a published price (`rank` is out of this).
     pub rank_of: u32,
     pub level: Level,
     /// Today's summary.
     pub today: PriceStats,
+    /// Things that limited the answer, in plain words. Empty when nothing did.
+    pub warnings: Vec<String>,
     pub sources: Vec<Source>,
 }
 
@@ -224,7 +244,8 @@ pub struct PriceWindow {
     /// Time-weighted mean price over the window.
     pub mean_eur_per_mwh: f64,
     pub mean_eur_per_kwh: f64,
-    /// Minutes from now until this window begins (0 = start immediately).
+    /// Minutes from the current minute (see `at`) until this window begins (0 = start
+    /// immediately).
     pub starts_in_minutes: i64,
 }
 
@@ -263,6 +284,8 @@ pub struct Cheapest {
     /// Always `peninsula`.
     #[schemars(extend("const" = AREA_PRICES))]
     pub area: &'static str,
+    /// The instant this answer was produced.
+    pub at: LocalTime,
     /// Always `Europe/Madrid`.
     #[schemars(extend("const" = "Europe/Madrid"))]
     pub timezone: &'static str,
@@ -350,6 +373,7 @@ pub struct OutlookDay {
 
 /// How the days without published prices were estimated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[schemars(transform = standard_formats)]
 pub struct OutlookMethod {
     /// Always `fresh_and_steady_mean`: each clock hour of an estimated day is priced
     /// at the average of two means of that clock hour over the most recent published
@@ -415,6 +439,7 @@ pub struct DemandReading {
 
 /// Electricity demand, measured in near real time.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[schemars(transform = standard_formats)]
 pub struct Demand {
     /// Instant of the latest measured value. Usually about 10 minutes behind the clock.
     pub at: LocalTime,

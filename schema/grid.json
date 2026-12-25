@@ -41,7 +41,6 @@
         },
         "resolution_minutes": {
           "description": "Spacing of the readings in minutes. Null when only one reading exists yet.",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",

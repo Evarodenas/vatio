@@ -31,10 +31,11 @@ const OUTLOOK_ESTIMATED_DAYS: usize = 5;
 /// How many days before today an outlook may reach back for days to estimate from:
 /// twelve Sundays reach twelve weeks back.
 const OUTLOOK_LOOKBACK_DAYS: i64 = 90;
-/// The longest span of past days an outlook asks for in one request. REData refuses
-/// hourly ranges much longer than a month: on the live API a 120-day range got HTTP
-/// 400, and 31 days was fine.
-const OUTLOOK_REQUEST_DAYS: i64 = 31;
+/// The longest span of past days an outlook asks for in one request. REData refuses an
+/// hourly range that reaches a calendar month past its first day: on the live API
+/// (2026-12-25), 5 February to 4 March was fine and to 5 March got HTTP 400, as did
+/// 24 November to 24 December. Four weeks fit whatever the month.
+const OUTLOOK_REQUEST_DAYS: i64 = 28;
 
 /// How to construct the service.
 #[derive(Debug, Clone, Default)]
@@ -161,19 +162,28 @@ impl Vatio {
                 )
             })?;
         let current = d.slots[index];
+        let mut warnings = Vec::new();
+        if !d.complete {
+            warnings.push(partly_published(today));
+        }
 
         let next = match d.slots.get(index + 1) {
-            Some(slot) => Some(point(slot)),
+            Some(slot) => Some(*slot),
             // Last interval of the day: the follower is tomorrow's first, if it is out yet.
             None => match today.tomorrow() {
-                Ok(tomorrow) => self
-                    .day(market, tomorrow)
-                    .await
-                    .ok()
-                    .and_then(|t| t.slots.first().map(point)),
+                Ok(tomorrow) => match self.day(market, tomorrow).await {
+                    Ok(t) => t.slots.first().copied(),
+                    Err(Error::NotAvailable { .. }) => None,
+                    Err(err) => {
+                        warnings.push(could_not_check(tomorrow, &err));
+                        None
+                    }
+                },
                 Err(_) => None,
             },
         };
+        // In a partly published day the next price known may be for a later interval.
+        let next = next.filter(|s| s.start == current.end).as_ref().map(point);
 
         let cheaper = d.slots.iter().filter(|s| s.value < current.value).count();
         let dearer = d.slots.iter().filter(|s| s.value > current.value).count();
@@ -197,6 +207,7 @@ impl Vatio {
             rank_of: d.slots.len() as u32,
             level,
             today: stats(&d.slots),
+            warnings,
             sources: vec![d.source],
         })
     }
@@ -204,7 +215,8 @@ impl Vatio {
     /// The cheapest time to run something for a fixed duration.
     pub async fn cheapest(&self, q: CheapestQuery) -> Result<Cheapest> {
         // Whole minutes keep every reported window on a minute boundary.
-        let now = time::floor_minute(self.now());
+        let at = self.now();
+        let now = time::floor_minute(at);
         let today = time::today(now);
         let from = q.from.map_or(now, time::floor_minute);
         let length = time::fmt_duration(q.duration_secs);
@@ -253,6 +265,9 @@ impl Vatio {
                     if day > today {
                         tomorrow = Tomorrow::Included;
                     }
+                    if !d.complete {
+                        warnings.push(partly_published(day));
+                    }
                     slots.extend(d.slots);
                     sources.push(d.source);
                 }
@@ -263,10 +278,7 @@ impl Vatio {
                 Err(Error::NotAvailable { .. }) => break,
                 Err(err) => {
                     tomorrow = Tomorrow::Unavailable;
-                    warnings.push(format!(
-                        "could not check prices for {day}: {}",
-                        err.message()
-                    ));
+                    warnings.push(could_not_check(day, &err));
                     break;
                 }
             }
@@ -328,6 +340,7 @@ impl Vatio {
             schema: SCHEMA_CHEAPEST,
             market: q.market,
             area: AREA_PRICES,
+            at: LocalTime(at),
             timezone: ZONE,
             duration_minutes: q.duration_secs / 60,
             searched: SearchSpan {
@@ -370,6 +383,11 @@ impl Vatio {
                 "could not check prices for {tomorrow}, so that day is estimated: {}",
                 err.message()
             )),
+        }
+        for (day, d) in &known {
+            if !d.complete {
+                warnings.push(partly_published(*day));
+            }
         }
         let published: Vec<Date> = known.keys().copied().collect();
         let last = published.last().copied().unwrap_or(today);
@@ -784,6 +802,14 @@ fn from_cache(entry: Entry, day_start: Timestamp, day_end: Timestamp) -> Option<
         },
     };
     Some((day, entry.fetched_at))
+}
+
+fn partly_published(day: Date) -> String {
+    format!("prices for {day} are only partly published; the hours missing were left out")
+}
+
+fn could_not_check(day: Date, err: &Error) -> String {
+    format!("could not check prices for {day}: {}", err.message())
 }
 
 /// When next-day prices have been seen to appear, from their update stamps.

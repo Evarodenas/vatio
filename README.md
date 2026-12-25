@@ -114,7 +114,7 @@ average of two means of that hour over published days of the same kind: one over
 last 4 and one over the last 12, which include the 4, counting today and tomorrow when
 they are published. The figures marked `estimated` are vatio's own, not Red Eléctrica
 data: look again once the day is published. Twelve Sundays reach twelve weeks back, so
-the first run fetches up to 90 past days, in at most three requests; they are cached
+the first run fetches up to 90 past days, in at most four requests; they are cached
 like any other day, so later runs do not ask for them again.
 
 In a backtest over 1,877 evenings (October 2021 to November 2026), choosing the day and
@@ -126,16 +126,6 @@ market.
 
 ## Install
 
-Until the first release is tagged, build from source. It needs a recent Rust toolchain;
-the declared minimum is 1.88.
-
-```sh
-git clone https://github.com/Evarodenas/vatio && cd vatio
-cargo install --path . --locked
-```
-
-From the first release on:
-
 ```sh
 # macOS and Linux
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Evarodenas/vatio/releases/latest/download/vatio-installer.sh | sh
@@ -144,6 +134,17 @@ powershell -c "irm https://github.com/Evarodenas/vatio/releases/latest/download/
 # with a Rust toolchain
 cargo install --locked vatio
 ```
+
+These need a published [release](https://github.com/Evarodenas/vatio/releases). If that
+page is empty, or to run the latest code, build from source with Rust 1.88 or later:
+
+```sh
+cargo install --locked --git https://github.com/Evarodenas/vatio
+```
+
+The binaries are built by GitHub Actions from the tagged commit, with a signed record of
+it. To check a downloaded archive:
+`gh attestation verify <archive> --repo Evarodenas/vatio`.
 
 Shell completions: `vatio completions zsh > ~/.zfunc/_vatio` (also `bash`, `fish`,
 `powershell`, `elvish`).
@@ -173,16 +174,18 @@ Claude Desktop, Cursor and other clients that read an `mcpServers` block:
 
 Claude Desktop needs the absolute path to the binary (`which vatio`).
 
+In the MCP Registry's naming, this server is `mcp-name: io.github.Evarodenas/vatio`
+
 ### As a command
 
 The JSON output is a contract:
 
 - **One object per run on stdout**, each naming its own version in `schema`
   (`vatio.prices/v1`, `vatio.now/v1`, `vatio.cheapest/v1`, `vatio.outlook/v1`,
-  `vatio.grid/v1`).
+  `vatio.grid/v1`; errors are `vatio.error/v1`).
   The schemas are committed under [`schema/`](schema) and a test fails if code and
   schema drift apart. From the first release on, fields are only ever added within a
-  version.
+  version, so ignore the ones you do not know.
 - **Units are in the field names**: `eur_per_kwh`, `eur_per_mwh`, `actual_mw`,
   `co2_g_per_kwh`, `duration_minutes`.
 - **Times are RFC 3339 with the Madrid offset** (`2026-10-25T02:00:00+02:00`), which is
@@ -195,7 +198,7 @@ The JSON output is a contract:
 
 ```console
 $ vatio prices tomorrow --json; echo "exit $?"
-{"error":{"code":"not_available","message":"PVPC prices for 2026-11-27 are not published yet","hint":"Red Eléctrica publishes next-day PVPC in the evening, around 20:45 to 20:50 Madrid time; ask again after that","retryable":true}}
+{"schema":"vatio.error/v1","error":{"code":"not_available","message":"PVPC prices for 2026-11-27 are not published yet","hint":"Red Eléctrica publishes next-day PVPC in the evening, around 20:45 to 20:50 Madrid time; ask again after that","retryable":true}}
 exit 3
 ```
 
