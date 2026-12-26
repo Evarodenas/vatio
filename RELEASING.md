@@ -7,9 +7,10 @@ installers, and attaches them to a GitHub release.
 
 ## Before the first release
 
-Nothing has been published anywhere yet. Every command has been run against the live API
-(2026-11-26, from a GitHub runner); that run is where the error answers in
-`tests/fixtures/` come from.
+Nothing has been published anywhere yet. Every command and MCP tool has been run together
+against the live services (2026-12-26, on Linux), with made-up meter files for `trial`,
+which no household has tried yet. The error answers in `tests/fixtures/` come from an
+earlier live run (2026-11-26, from a GitHub runner).
 
 1. Be sure of the name. A name published on crates.io cannot be taken back or reused.
    `vatio` was free there on 2026-12-25.

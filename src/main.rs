@@ -34,7 +34,7 @@ Exit codes:
   4  no answer from Red Eléctrica or OMIE: network, upstream error, bot protection
 
 Environment:
-  VATIO_CACHE_DIR   where complete price days are cached
+  VATIO_CACHE_DIR   where complete price days and OMIE's bids are cached
                     (default: ~/.cache/vatio, or %LOCALAPPDATA%\\vatio\\cache on Windows)
   VATIO_NO_CACHE    set to 1 to disable the cache
   VATIO_API_URL     alternative REData base URL (its data is cached only if

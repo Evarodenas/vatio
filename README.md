@@ -27,11 +27,12 @@ Cheapest 3h on PVPC · searched Thu 26 Nov 21:10 → Fri 27 Nov 24:00 · €/kWh
 | `vatio grid` | How much is Spain consuming right now, and how renewable is the mix? |
 | `vatio trial plan` / `verdict` | Does running something at other hours really move my home's use? |
 | `vatio price-setter <YYYY-MM-DD>` | Which bid set the wholesale price in each quarter-hour? For days at least 90 days ago. |
-| `vatio mcp` | The same answers as tools for an AI agent (MCP over stdio). |
+| `vatio mcp` | The same answers, except `price-setter`, as tools for an AI agent (MCP over stdio). |
 | `vatio schema [name]` | JSON Schemas of everything the tool outputs. |
 
-Add `--json` to any of them for machine-readable output, and `--market spot` for the
-wholesale day-ahead price instead of the regulated household price (PVPC).
+Add `--json` to any of them for machine-readable output. `now`, `prices` and `cheapest`
+also take `--market spot`, for the wholesale day-ahead price instead of the regulated
+household price (PVPC).
 
 ```console
 $ vatio now
@@ -299,8 +300,9 @@ The JSON output is a contract:
 - **Times are RFC 3339 with the Madrid offset** (`2026-10-25T02:00:00+02:00`), which is
   the only form that tells the two 02:00 hours of the autumn clock change apart.
   Intervals are `[start, end)`.
-- **Every document with Red Eléctrica's data lists its `sources`**: who published the data, the request made,
-  and when the publisher last updated it.
+- **Every document made from published data lists its `sources`**: who published it, the
+  request made, and when the publisher last updated it, which is null for OMIE's files
+  because they do not say. The `trial` documents have none: their data is your meter file.
 - **Errors are one JSON object on stderr**, stdout stays empty, and the exit code says
   what kind of failure it was.
 
@@ -320,8 +322,9 @@ exit 3
 
 ## The data
 
-Everything except `price-setter` comes from [REData](https://www.ree.es/en/apidatos), the public API of Red
-Eléctrica de España, the Spanish grid operator. No registration, no token.
+Prices, demand and generation come from [REData](https://www.ree.es/en/apidatos), the
+public API of Red Eléctrica de España, the Spanish grid operator. No registration, no
+token. `price-setter` uses OMIE's files, described below, and `trial` your own meter file.
 
 | | What it is | Resolution | Freshness |
 |---|---|---|---|
@@ -350,17 +353,19 @@ Things worth knowing:
 
 `price-setter` reads four public files of [OMIE](https://www.omie.es/en/file-access-list),
 also without registration: the bids by unit, the unit names, the prices and the
-interconnectors.
+interconnectors. They are cached beside the price days. OMIE adds a day to the month's file
+about 90 days later; if the one asked for is not there yet, the file is not downloaded again
+for an hour.
 
 ### Reusing the figures
 
-vatio is an independent project. It is not affiliated with or endorsed by Red Eléctrica
-or Redeia, and uses none of their logos.
+vatio is an independent project. It is not affiliated with or endorsed by Red Eléctrica,
+Redeia or OMIE, and uses none of their logos.
 
 Red Eléctrica's [legal notice](https://www.ree.es/en/legal-notice) allows its data to be
 reused for informational purposes provided the source is named and the date of the
 latest update is given, and asks for written permission for commercial use. That is why
-every output carries both: the `Source … · updated …` line, and `name` and `updated_at`
+every output with its data carries both: the `Source … · updated …` line, and `name` and `updated_at`
 in each entry of `sources` in JSON. If you republish a figure, keep them with it.
 
 OMIE's [legal notice](https://www.omie.es/es/aviso-legal) lets its public information be used
@@ -378,14 +383,14 @@ generation through an optional ESIOS token.
 ## Development
 
 ```sh
-cargo test                                         # unit tests + the real binary against a local stand-in for REData
+cargo test                                         # unit tests + the real binary against local stand-ins for REData and OMIE
 cargo clippy --all-targets --locked -- -D warnings
 cargo fmt --check
 ```
 
-Tests never touch the network. `VATIO_API_URL` and `VATIO_OMIE_URL` point the tool at other servers and
-`VATIO_NOW` pins the clock (RFC 3339), which is how the end-to-end tests are made
-deterministic. After changing an output type, regenerate the committed schemas:
+Tests never touch the network. `VATIO_API_URL` and `VATIO_OMIE_URL` point the tool at
+other servers and `VATIO_NOW` pins the clock (RFC 3339), which is how the end-to-end
+tests are made deterministic. After changing an output type, regenerate the committed schemas:
 
 ```sh
 for n in prices now cheapest outlook grid trial-plan trial-verdict price-setter error; do cargo run -q -- schema $n > schema/$n.json; done
@@ -397,4 +402,4 @@ Releases are built by [dist](https://github.com/axodotdev/cargo-dist); see
 ## Licence
 
 Code: MIT or Apache-2.0, at your option. The data belongs to Red Eléctrica de España
-and is reused under the terms described above.
+and OMIE, and is reused under the terms described above.
