@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::text;
+use crate::{model::SCHEMA_ERROR, text};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -128,6 +128,7 @@ impl Error {
 
     pub fn report(&self) -> ErrorReport {
         ErrorReport {
+            schema: SCHEMA_ERROR,
             error: ErrorBody {
                 code: self.code(),
                 message: self.message(),
@@ -156,9 +157,13 @@ pub enum ErrorCode {
     Internal,
 }
 
-/// The JSON error object written to stderr under `--json`.
+/// The JSON error object: written to stderr under `--json`, and the text of a failed
+/// MCP tool result.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct ErrorReport {
+    /// Always `vatio.error/v1`.
+    #[schemars(extend("const" = SCHEMA_ERROR))]
+    pub schema: &'static str,
     pub error: ErrorBody,
 }
 

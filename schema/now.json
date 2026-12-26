@@ -181,17 +181,15 @@
           "type": "null"
         }
       ],
-      "description": "The interval that follows, if published."
+      "description": "The interval that follows. Null when it is not published yet, or could not be\nchecked (see `warnings`)."
     },
     "rank": {
       "description": "1 = cheapest interval of today; equal prices share the better rank.",
-      "format": "uint32",
       "minimum": 0,
       "type": "integer"
     },
     "rank_of": {
-      "description": "Number of intervals today (`rank` is out of this).",
-      "format": "uint32",
+      "description": "Number of intervals today with a published price (`rank` is out of this).",
       "minimum": 0,
       "type": "integer"
     },
@@ -214,6 +212,13 @@
     "today": {
       "$ref": "#/$defs/PriceStats",
       "description": "Today's summary."
+    },
+    "warnings": {
+      "description": "Things that limited the answer, in plain words. Empty when nothing did.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
     }
   },
   "required": [
@@ -228,6 +233,7 @@
     "rank_of",
     "level",
     "today",
+    "warnings",
     "sources"
   ],
   "title": "Now",

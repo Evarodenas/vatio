@@ -3,7 +3,7 @@
 All notable changes are recorded here. The JSON output, the exit codes and the MCP tool
 names are part of the public interface and follow semantic versioning with the rest.
 
-## 0.1.0 (unreleased)
+## 0.1.0
 
 First version.
 
