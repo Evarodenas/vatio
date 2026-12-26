@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::{Error, Result},
+    model::{AREA_PRICES, Dataset, Market, Source, round},
     omie::{self, BidDay, PartBid},
     redata,
     service::Vatio,
@@ -30,6 +31,8 @@ const EARLIEST_DAYS: i64 = 90;
 /// A day still absent after this long is called missing, not late.
 const LATEST_DAYS: i64 = 120;
 const STORE_VERSION: u32 = 1;
+/// How long a month's file that lacks a day is believed before it is fetched again.
+const RECHECK_AFTER_SECS: i64 = 3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -80,8 +83,10 @@ pub struct MarginBid {
 pub struct SetterInterval {
     pub start: LocalTime,
     pub end: LocalTime,
-    /// Spain's day-ahead price as published by OMIE.
+    /// Spain's day-ahead price as published by OMIE, in euros per megawatt-hour.
     pub eur_per_mwh: f64,
+    /// The same price in euros per kilowatt-hour.
+    pub eur_per_kwh: f64,
     pub outcome: Outcome,
     /// The bids at the margin, largest accepted volume first.
     pub bids: Vec<MarginBid>,
@@ -95,35 +100,40 @@ pub struct SetterInterval {
 /// How many intervals had each outcome.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, JsonSchema)]
 pub struct OutcomeCounts {
-    #[schemars(with = "i64")]
+    #[schemars(with = "i64", range(min = 0))]
     pub one_bid: u32,
-    #[schemars(with = "i64")]
+    #[schemars(with = "i64", range(min = 0))]
     pub several_bids: u32,
-    #[schemars(with = "i64")]
+    #[schemars(with = "i64", range(min = 0))]
     pub no_bid: u32,
-}
-
-/// Where the data came from. Cite OMIE when you reuse it.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
-pub struct FileSource {
-    pub name: &'static str,
-    pub url: String,
-    pub fetched_at: LocalTime,
-    /// True when served from the local cache instead of the network.
-    pub cached: bool,
 }
 
 /// Who set the wholesale price in each quarter-hour of a day.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct PriceSetter {
+    /// Always `vatio.price-setter/v1`.
     #[schemars(extend("const" = SCHEMA_PRICE_SETTER))]
     pub schema: &'static str,
+    /// Always `spot`: the day-ahead wholesale market.
+    #[schemars(extend("const" = "spot"))]
+    pub market: Market,
+    /// Always `peninsula`: prices are those of the mainland (peninsular) system.
+    #[schemars(extend("const" = AREA_PRICES))]
+    pub area: &'static str,
+    /// Calendar day, `YYYY-MM-DD`.
     pub day: String,
+    /// Always `Europe/Madrid`.
+    #[schemars(extend("const" = "Europe/Madrid"))]
     pub timezone: &'static str,
+    /// How many of `intervals` had each outcome.
     pub counts: OutcomeCounts,
+    /// Every quarter-hour of the day, or only the one asked for: two of them when the
+    /// clocks go back and that time happens twice.
     pub intervals: Vec<SetterInterval>,
+    /// Things that limited the answer, in plain words. Empty when nothing did.
     pub warnings: Vec<String>,
-    pub sources: Vec<FileSource>,
+    /// OMIE's files. They do not say when they were last updated.
+    pub sources: Vec<Source>,
 }
 
 /// What is kept of a month of bids: a few MB of zip become a small JSON file.
@@ -154,8 +164,8 @@ impl Vatio {
             .transpose()?;
 
         // The small files first: if they fail, nothing large was fetched for nothing.
-        let (prices, prices_source) = self.day_file("marginalpdbc", day).await?;
-        let (links, links_source) = self.day_file("capacidad_inter_pbc", day).await?;
+        let (prices, prices_source) = self.day_file(Dataset::Prices, day).await?;
+        let (links, links_source) = self.day_file(Dataset::Interconnectors, day).await?;
         let prices = omie::read_prices(&prices)?;
         let france = omie::read_france_open(&links)?;
         let (month, cached) = match self.stored_month(day) {
@@ -175,12 +185,10 @@ impl Vatio {
             doc.counts = count(&doc.intervals);
         }
         doc.sources = vec![prices_source, links_source];
-        doc.sources.extend(month.urls.iter().map(|url| FileSource {
-            name: omie::SOURCE_NAME,
-            url: url.clone(),
-            fetched_at: LocalTime(month.fetched_at),
-            cached,
-        }));
+        let month_files = [Dataset::Bids, Dataset::Units].into_iter().zip(month.urls);
+        doc.sources.extend(
+            month_files.map(|(dataset, url)| source(dataset, url, month.fetched_at, cached)),
+        );
         Ok(doc)
     }
 
@@ -188,13 +196,19 @@ impl Vatio {
         self.cache.as_ref().map(|cache| cache.dir().join(name))
     }
 
+    /// The month kept from an earlier download, if it can answer for `day`: because it
+    /// has the day, or because it is too recent for OMIE to have added it since. Asking
+    /// again and again for a day on the edge must not fetch 110 MB each time.
     fn stored_month(&self, day: Date) -> Option<Month> {
         if self.refresh {
             return None;
         }
         let bytes = std::fs::read(self.store(&month_name(day))?).ok()?;
         let month: Month = serde_json::from_slice(&bytes).ok()?;
-        (month.version == STORE_VERSION && month.days.contains_key(&day)).then_some(month)
+        let recent = (0..RECHECK_AFTER_SECS)
+            .contains(&(self.now().as_second() - month.fetched_at.as_second()));
+        (month.version == STORE_VERSION && (month.days.contains_key(&day) || recent))
+            .then_some(month)
     }
 
     async fn fetch_month(&self, day: Date, today: Date) -> Result<Month> {
@@ -221,16 +235,15 @@ impl Vatio {
     }
 
     /// A small per-day file. These are final by the time the bids are out.
-    async fn day_file(&self, folder: &str, day: Date) -> Result<(Vec<u8>, FileSource)> {
+    async fn day_file(&self, dataset: Dataset, day: Date) -> Result<(Vec<u8>, Source)> {
+        let folder = match dataset {
+            Dataset::Prices => "marginalpdbc",
+            _ => "capacidad_inter_pbc",
+        };
         let name = format!("{folder}_{}.1", day.strftime("%Y%m%d"));
         let url = omie::file_url(self.omie_url.as_deref(), folder, &name);
         let path = self.store(&format!("omie-{name}"));
-        let source = |fetched_at, cached| FileSource {
-            name: omie::SOURCE_NAME,
-            url: redata::redact(&url),
-            fetched_at: LocalTime(fetched_at),
-            cached,
-        };
+        let source = |fetched_at, cached| source(dataset, redata::redact(&url), fetched_at, cached);
         if let Some(path) = path.as_ref().filter(|_| !self.refresh)
             && let Ok(bytes) = std::fs::read(path)
             && let Some(saved) = std::fs::metadata(path)
@@ -244,14 +257,25 @@ impl Vatio {
             .await?
             .ok_or_else(|| Error::no_data(format!("OMIE has no {folder} file for {day}")))?;
         // Only an answer that reads as the right file is worth keeping.
-        let good = match folder {
-            "marginalpdbc" => omie::read_prices(&bytes).is_ok(),
+        let good = match dataset {
+            Dataset::Prices => omie::read_prices(&bytes).is_ok(),
             _ => omie::read_france_open(&bytes).is_ok(),
         };
         if let Some(path) = path.filter(|_| good) {
             write(&path, &bytes);
         }
         Ok((bytes, source(self.now(), false)))
+    }
+}
+
+fn source(dataset: Dataset, url: String, fetched_at: Timestamp, cached: bool) -> Source {
+    Source {
+        name: omie::SOURCE_NAME,
+        dataset,
+        url,
+        updated_at: None,
+        fetched_at: LocalTime(fetched_at),
+        cached,
     }
 }
 
@@ -272,7 +296,8 @@ fn write(path: &std::path::Path, bytes: &[u8]) {
     }
 }
 
-const LATE_HINT: &str = "OMIE publishes bids with unit names 90 days after the day they are for";
+const LATE_HINT: &str =
+    "OMIE publishes bids with unit names about 90 days after the day they are for";
 
 fn missing(day: Date, today: Date) -> Error {
     let late = day
@@ -338,6 +363,7 @@ fn build(
             start: instant(i64::from(period) - 1)?,
             end: instant(i64::from(period))?,
             eur_per_mwh: spain as f64 / 100.0,
+            eur_per_kwh: round(spain as f64 / 100_000.0, 5),
             outcome: match named.len() {
                 0 => Outcome::NoBid,
                 1 => Outcome::OneBid,
@@ -359,6 +385,8 @@ fn build(
     }
     Ok(PriceSetter {
         schema: SCHEMA_PRICE_SETTER,
+        market: Market::Spot,
+        area: AREA_PRICES,
         day: day.to_string(),
         timezone: ZONE,
         counts: count(&intervals),
@@ -432,6 +460,19 @@ pub fn render(doc: &PriceSetter) -> String {
         }
     }
     let last = doc.intervals.last().map(|i| i.end);
+    // On the night the clocks go back 02:00 to 03:00 happens twice; show offsets so the
+    // rows differ.
+    let mut starts: Vec<String> = doc.intervals.iter().map(|i| i.start.hhmm()).collect();
+    starts.sort();
+    let twice = starts.windows(2).any(|w| w[0] == w[1]);
+    let offset = |at: LocalTime| match twice {
+        true => {
+            at.0.to_zoned_datetime(time::madrid())
+                .strftime(" %:z")
+                .to_string()
+        }
+        false => String::new(),
+    };
     for (start, end, price, answer, france) in &rows {
         let until = if Some(*end) == last && end.hhmm() == "00:00" {
             "24:00".to_owned()
@@ -441,8 +482,10 @@ pub fn render(doc: &PriceSetter) -> String {
         let mark = if *france { "*" } else { " " };
         let _ = writeln!(
             out,
-            "  {}–{until}  {price:>8.2}{mark}  {answer}",
-            start.hhmm()
+            "  {}{}–{until}{}  {price:>8.2}{mark}  {answer}",
+            start.hhmm(),
+            offset(*start),
+            offset(*end),
         );
     }
 
@@ -503,5 +546,28 @@ fn answer(interval: &SetterInterval) -> String {
         [one] => who(one),
         [a, b] => format!("tied: {} and {}", label(a), label(b)),
         many => format!("{} bids tied at this price", many.len()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hour_that_happens_twice_shows_its_offset() {
+        let show = |day: &str, quarters: u16| {
+            let prices = (1..=quarters).map(|n| (n, (n.into(), n.into()))).collect();
+            let france = (1..=quarters).map(|n| (n, false)).collect();
+            render(&build(day.parse().unwrap(), &prices, &france, &BidDay::default()).unwrap())
+        };
+        let autumn = show("2025-10-26", 100);
+        for row in [
+            "02:15 +02:00–02:30 +02:00  ",
+            "02:15 +01:00–02:30 +01:00  ",
+            "23:45 +01:00–24:00 +01:00  ",
+        ] {
+            assert_eq!(autumn.matches(row).count(), 1, "{autumn}");
+        }
+        assert!(show("2025-10-27", 96).contains("  23:45–24:00  "));
     }
 }

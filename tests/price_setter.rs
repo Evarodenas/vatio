@@ -154,12 +154,16 @@ impl Env {
     }
 
     async fn run(&self, args: &[&str]) -> Output {
+        self.run_at("2026-12-25T12:00:00Z", args).await
+    }
+
+    async fn run_at(&self, now: &str, args: &[&str]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_vatio"));
         command
             .args(args)
             .env("VATIO_OMIE_URL", self.server.uri())
             .env("VATIO_CACHE_DIR", &self.cache)
-            .env("VATIO_NOW", "2026-12-25T12:00:00Z")
+            .env("VATIO_NOW", now)
             .env_remove("VATIO_NO_CACHE");
         tokio::task::spawn_blocking(move || command.output().unwrap())
             .await
@@ -194,9 +198,24 @@ async fn names_a_bid_only_when_the_files_single_it_out() {
         serde_json::json!({"one_bid": 94, "several_bids": 1, "no_bid": 1})
     );
     assert_eq!(doc["warnings"], serde_json::json!([]));
+    assert_eq!(
+        (&doc["market"], &doc["area"], &doc["timezone"]),
+        (&"spot".into(), &"peninsula".into(), &"Europe/Madrid".into())
+    );
+    let datasets: Vec<&Value> = (0..4).map(|n| &doc["sources"][n]["dataset"]).collect();
+    assert_eq!(datasets, ["prices", "interconnectors", "bids", "units"]);
+    assert!(
+        doc["sources"][2]["url"]
+            .as_str()
+            .unwrap()
+            .contains("curva_pbc_uof")
+    );
+    assert_eq!(doc["sources"][0]["updated_at"], Value::Null);
     let at = |n: usize| &doc["intervals"][n - 1];
 
     assert_eq!(at(1)["start"], "2026-08-05T00:00:00+02:00");
+    assert_eq!(at(1)["eur_per_mwh"], 60.0);
+    assert_eq!(at(1)["eur_per_kwh"], 0.06);
     assert_eq!(
         at(1)["bids"],
         serde_json::json!([{"unit": "PTU", "name": "RIO", "country": "portugal", "side": "sale",
@@ -271,4 +290,48 @@ async fn days_without_an_answer_are_refused_before_any_download() {
         .await;
     assert_eq!(bad.status.code(), Some(2));
     assert_eq!(env.server.received_requests().await.unwrap().len(), 0);
+}
+
+/// OMIE adds a day to the month's file some time after its 90 days are over.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_day_not_in_the_file_yet_is_not_downloaded_again_for_an_hour() {
+    let env = Env::new("edge").await;
+    let day = "2026-08-06";
+    let prices: String = (1..=96)
+        .map(|n| format!("2026;08;06;{n};60;60;\r\n"))
+        .collect();
+    let links: String = (0..96)
+        .map(|n| {
+            format!(
+                "H{}Q{};06/08/2026;3;-1.800,0;-1.119,0;0;3.330,0;0;4.449,0;\r\n",
+                n / 4 + 1,
+                n % 4 + 1
+            )
+        })
+        .collect();
+    let prices = format!("MARGINALPDBC;\r\n{prices}*\r\n");
+    env.file("marginalpdbc_20260806.1", prices.into_bytes(), 1)
+        .await;
+    env.file("capacidad_inter_pbc_20260806.1", links.into_bytes(), 1)
+        .await;
+    let headers = header("PTU", "RIO", 2);
+    env.file("cab_202608.zip", zip_of(&[("CAB_20260805.1", &headers)]), 2)
+        .await;
+    let curves = zip_of(&[("curva_pbc_uof_20260805.1", &bids())]);
+    env.file("curva_pbc_uof_202608.zip", curves, 2).await;
+
+    // Three requests in the hour are one download, and only the first announces it.
+    for (minute, announced) in [("00", true), ("01", false), ("59", false)] {
+        let now = format!("2026-11-04T12:{minute}:00Z");
+        let out = env.run_at(&now, &["price-setter", day]).await;
+        assert_eq!(out.status.code(), Some(3));
+        let text = String::from_utf8(out.stderr).unwrap();
+        assert!(text.contains("not published yet"), "{text}");
+        assert_eq!(text.contains("Fetching"), announced, "{text}");
+    }
+    // Later it is worth looking again: the file was expected twice.
+    let later = env
+        .run_at("2026-11-04T13:00:00Z", &["price-setter", day])
+        .await;
+    assert_eq!(later.status.code(), Some(3));
 }

@@ -87,6 +87,12 @@ pub enum Dataset {
     Demand,
     Generation,
     Emissions,
+    /// The bids of the day-ahead auction, offered and accepted.
+    Bids,
+    /// The names and countries of the bidding units.
+    Units,
+    /// The capacity of the links with neighbouring countries, and what is left of it.
+    Interconnectors,
 }
 
 impl Dataset {
@@ -96,6 +102,9 @@ impl Dataset {
             Self::Demand => "demand",
             Self::Generation => "generation",
             Self::Emissions => "emissions",
+            Self::Bids => "bids",
+            Self::Units => "units",
+            Self::Interconnectors => "interconnectors",
         }
     }
 }
@@ -108,7 +117,8 @@ pub struct Source {
     pub dataset: Dataset,
     /// The upstream request that produced it.
     pub url: String,
-    /// When the publisher last updated this data. Cite it along with the name.
+    /// When the publisher last updated this data. Cite it along with the name. Null when
+    /// the publisher does not say.
     pub updated_at: Option<LocalTime>,
     /// When this program retrieved it from upstream.
     pub fetched_at: LocalTime,

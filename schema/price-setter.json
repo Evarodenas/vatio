@@ -23,32 +23,34 @@
         }
       ]
     },
-    "FileSource": {
-      "description": "Where the data came from. Cite OMIE when you reuse it.",
-      "properties": {
-        "cached": {
-          "description": "True when served from the local cache instead of the network.",
-          "type": "boolean"
-        },
-        "fetched_at": {
-          "description": "RFC 3339 timestamp carrying the Europe/Madrid UTC offset",
-          "format": "date-time",
+    "Dataset": {
+      "description": "What one upstream request supplied.",
+      "oneOf": [
+        {
+          "enum": [
+            "prices",
+            "demand",
+            "generation",
+            "emissions"
+          ],
           "type": "string"
         },
-        "name": {
+        {
+          "const": "bids",
+          "description": "The bids of the day-ahead auction, offered and accepted.",
           "type": "string"
         },
-        "url": {
+        {
+          "const": "units",
+          "description": "The names and countries of the bidding units.",
+          "type": "string"
+        },
+        {
+          "const": "interconnectors",
+          "description": "The capacity of the links with neighbouring countries, and what is left of it.",
           "type": "string"
         }
-      },
-      "required": [
-        "name",
-        "url",
-        "fetched_at",
-        "cached"
-      ],
-      "type": "object"
+      ]
     },
     "MarginBid": {
       "description": "A bid at the margin: made at exactly the final price and accepted only in part.",
@@ -95,6 +97,21 @@
       ],
       "type": "object"
     },
+    "Market": {
+      "description": "Which price series to use.",
+      "oneOf": [
+        {
+          "const": "pvpc",
+          "description": "PVPC 2.0TD: the energy term of the regulated household tariff. It carries the\ncost of energy and the energy share of tolls and charges; taxes come on top. Hourly.",
+          "type": "string"
+        },
+        {
+          "const": "spot",
+          "description": "Day-ahead wholesale market price for the Spanish zone. Quarter-hourly.",
+          "type": "string"
+        }
+      ]
+    },
     "Outcome": {
       "oneOf": [
         {
@@ -119,14 +136,17 @@
       "properties": {
         "no_bid": {
           "format": "int64",
+          "minimum": 0,
           "type": "integer"
         },
         "one_bid": {
           "format": "int64",
+          "minimum": 0,
           "type": "integer"
         },
         "several_bids": {
           "format": "int64",
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -152,8 +172,13 @@
           "format": "date-time",
           "type": "string"
         },
+        "eur_per_kwh": {
+          "description": "The same price in euros per kilowatt-hour.",
+          "format": "double",
+          "type": "number"
+        },
         "eur_per_mwh": {
-          "description": "Spain's day-ahead price as published by OMIE.",
+          "description": "Spain's day-ahead price as published by OMIE, in euros per megawatt-hour.",
           "format": "double",
           "type": "number"
         },
@@ -178,10 +203,53 @@
         "start",
         "end",
         "eur_per_mwh",
+        "eur_per_kwh",
         "outcome",
         "bids",
         "shared_with_france",
         "shared_with_portugal"
+      ],
+      "type": "object"
+    },
+    "Source": {
+      "description": "Where a document's data came from. Every document lists its sources.",
+      "properties": {
+        "cached": {
+          "description": "True when served from the local cache instead of the network.",
+          "type": "boolean"
+        },
+        "dataset": {
+          "$ref": "#/$defs/Dataset"
+        },
+        "fetched_at": {
+          "description": "When this program retrieved it from upstream.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "name": {
+          "description": "Publisher of the data. Cite it when you reuse a figure.",
+          "type": "string"
+        },
+        "updated_at": {
+          "description": "When the publisher last updated this data. Cite it along with the name. Null when\nthe publisher does not say.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The upstream request that produced it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "dataset",
+        "url",
+        "updated_at",
+        "fetched_at",
+        "cached"
       ],
       "type": "object"
     }
@@ -189,32 +257,50 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Who set the wholesale price in each quarter-hour of a day.",
   "properties": {
+    "area": {
+      "const": "peninsula",
+      "description": "Always `peninsula`: prices are those of the mainland (peninsular) system.",
+      "type": "string"
+    },
     "counts": {
-      "$ref": "#/$defs/OutcomeCounts"
+      "$ref": "#/$defs/OutcomeCounts",
+      "description": "How many of `intervals` had each outcome."
     },
     "day": {
+      "description": "Calendar day, `YYYY-MM-DD`.",
       "type": "string"
     },
     "intervals": {
+      "description": "Every quarter-hour of the day, or only the one asked for: two of them when the\nclocks go back and that time happens twice.",
       "items": {
         "$ref": "#/$defs/SetterInterval"
       },
       "type": "array"
     },
+    "market": {
+      "$ref": "#/$defs/Market",
+      "const": "spot",
+      "description": "Always `spot`: the day-ahead wholesale market."
+    },
     "schema": {
       "const": "vatio.price-setter/v1",
+      "description": "Always `vatio.price-setter/v1`.",
       "type": "string"
     },
     "sources": {
+      "description": "OMIE's files. They do not say when they were last updated.",
       "items": {
-        "$ref": "#/$defs/FileSource"
+        "$ref": "#/$defs/Source"
       },
       "type": "array"
     },
     "timezone": {
+      "const": "Europe/Madrid",
+      "description": "Always `Europe/Madrid`.",
       "type": "string"
     },
     "warnings": {
+      "description": "Things that limited the answer, in plain words. Empty when nothing did.",
       "items": {
         "type": "string"
       },
@@ -223,6 +309,8 @@
   },
   "required": [
     "schema",
+    "market",
+    "area",
     "day",
     "timezone",
     "counts",
