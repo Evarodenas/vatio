@@ -41,6 +41,8 @@ const OUTLOOK_REQUEST_DAYS: i64 = 31;
 pub struct Options {
     /// Alternative REData base URL (mirrors, proxies, tests).
     pub base_url: Option<String>,
+    /// Alternative base URL for the market operator's files (tests, mirrors).
+    pub omie_url: Option<String>,
     /// Where complete price days are cached. `None` disables caching.
     pub cache: Option<Cache>,
     /// Ignore cached entries and overwrite them with fresh data.
@@ -50,7 +52,7 @@ pub struct Options {
 }
 
 impl Options {
-    /// Defaults plus the `VATIO_API_URL`, `VATIO_CACHE_DIR`, `VATIO_NO_CACHE` and
+    /// Defaults plus the `VATIO_API_URL`, `VATIO_OMIE_URL`, `VATIO_CACHE_DIR`, `VATIO_NO_CACHE` and
     /// `VATIO_NOW` environment variables.
     pub fn from_env() -> Result<Self> {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
@@ -63,12 +65,15 @@ impl Options {
             None => None,
         };
         let base_url = var("VATIO_API_URL");
+        let omie_url = var("VATIO_OMIE_URL");
         let disabled = var("VATIO_NO_CACHE").is_some_and(|v| !matches!(v.trim(), "0" | "false"));
         // Data from another server must not end up in the cache the real one reads,
         // so an alternative URL only gets a cache when a directory is named for it.
-        let foreign = base_url.is_some() && var("VATIO_CACHE_DIR").is_none();
+        let foreign =
+            (base_url.is_some() || omie_url.is_some()) && var("VATIO_CACHE_DIR").is_none();
         Ok(Self {
             base_url,
+            omie_url,
             cache: if disabled || foreign {
                 None
             } else {
@@ -105,8 +110,9 @@ pub struct CheapestQuery {
 #[derive(Debug, Clone)]
 pub struct Vatio {
     pub(crate) client: Client,
-    cache: Option<Cache>,
-    refresh: bool,
+    pub(crate) omie_url: Option<String>,
+    pub(crate) cache: Option<Cache>,
+    pub(crate) refresh: bool,
     fixed_now: Option<Timestamp>,
 }
 
@@ -114,6 +120,7 @@ impl Vatio {
     pub fn new(options: Options) -> Result<Self> {
         Ok(Self {
             client: Client::new(options.base_url.as_deref())?,
+            omie_url: options.omie_url,
             cache: options.cache,
             refresh: options.refresh,
             fixed_now: options.now,

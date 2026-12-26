@@ -934,7 +934,15 @@ async fn schema_command_documents_every_output() {
     let env = Env::new("schema").await;
     let out = env.run(&["schema"]).await;
     let all: Value = serde_json::from_slice(&out.stdout).unwrap();
-    for name in ["prices", "now", "cheapest", "outlook", "grid", "error"] {
+    for name in [
+        "prices",
+        "now",
+        "cheapest",
+        "outlook",
+        "grid",
+        "price-setter",
+        "error",
+    ] {
         assert_eq!(all[name]["type"], "object", "{name}");
     }
     assert!(
@@ -950,11 +958,19 @@ async fn schema_command_documents_every_output() {
 
 /// The committed schemas under `schema/` are the published contract. A change to an
 /// output type must show up there, in review. Regenerate with:
-/// `for n in prices now cheapest outlook grid error; do vatio schema $n > schema/$n.json; done`
+/// `for n in prices now cheapest outlook grid price-setter error; do vatio schema $n > schema/$n.json; done`
 #[tokio::test(flavor = "multi_thread")]
 async fn committed_schemas_match_the_code() {
     let env = Env::new("schema-files").await;
-    for name in ["prices", "now", "cheapest", "outlook", "grid", "error"] {
+    for name in [
+        "prices",
+        "now",
+        "cheapest",
+        "outlook",
+        "grid",
+        "price-setter",
+        "error",
+    ] {
         let path = format!("{}/schema/{name}.json", env!("CARGO_MANIFEST_DIR"));
         let committed: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let current: Value =
