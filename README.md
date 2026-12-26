@@ -25,7 +25,8 @@ Cheapest 3h on PVPC · searched Thu 26 Nov 21:10 → Fri 27 Nov 24:00 · €/kWh
 | `vatio cheapest <duration>` | When should I run something that takes this long? |
 | `vatio outlook <duration>` | Which day and hour is cheapest over the next several days? Days not published yet are estimated. |
 | `vatio grid` | How much is Spain consuming right now, and how renewable is the mix? |
-| `vatio mcp` | The same five answers as tools for an AI agent (MCP over stdio). |
+| `vatio trial plan` / `verdict` | Does running something at other hours really move my home's use? |
+| `vatio mcp` | The same answers as tools for an AI agent (MCP over stdio). |
 | `vatio schema [name]` | JSON Schemas of everything the tool outputs. |
 
 Add `--json` to any of them for machine-readable output, and `--market spot` for the
@@ -79,6 +80,75 @@ window always starts or ends on an interval boundary, and those are the candidat
 checked. That holds for hourly PVPC, for the quarter-hourly spot market, for durations
 that are not a multiple of either, and across the 23- and 25-hour days when the clocks
 change. The test suite checks it against trying every possible start.
+
+### A fair test for one home
+
+You move the water heater from 20:00 to 03:00. Did it work? Comparing the weeks before
+with the weeks after mixes the change up with weather, holidays and visitors.
+`vatio trial` flips a coin instead: the days are taken in pairs, one of each pair follows
+the new hours, and your hourly meter file shows the difference.
+
+```console
+$ vatio trial plan meter.csv --usual 20:00-23:00 --instead 03:00-06:00 --at-least 1
+Test: 03:00-06:00 instead of 20:00-23:00 · 14 days from Fri 27 Nov
+
+  Fri 27 Nov  new hours    run it Sat 28 Nov 03:00–06:00
+  Sat 28 Nov  usual hours  run it Sat 28 Nov 20:00–23:00
+  ...
+
+$ vatio trial verdict trial.json meter.csv      # after the last day
+```
+
+The verdict, on a real home from the data below with a 1.5 kWh load moved by the coin:
+
+```console
+It worked · 03:00-06:00 instead of 20:00-23:00 · 14 days from 2026-11-27
+
+  1.37 kWh a day moved from 20:00-23:00 to 03:00-06:00 on days of the new habit (95% interval 0.87 to 1.97).
+
+  kWh a day, new-habit days against usual days
+    Moved                  +1.37   (+0.87 to +1.97)
+    Use at 20:00-23:00     -1.17   (-2.31 to -0.18)
+    Use at 03:00-06:00     +1.58   (+1.47 to +1.71)
+    Both together          +0.41   (-0.69 to +1.37)
+
+  7 of 7 pairs of days compared. Days count as the coin assigned them, followed or not.
+```
+
+- **The answer is one of three**: it worked, it did not work, or the data cannot tell.
+  "Did not work" means the shift was smaller than `--at-least`, the smallest one you said
+  you would call a success. Set it below what the appliance uses: a heater that uses 2 kWh
+  on some days only moves less than 2 kWh on average.
+- **The length comes from your home.** vatio replays the test on your past readings and
+  picks the shortest of 2, 4, 6 or 8 weeks with at least an 80% chance of a definite
+  answer. If none has it, it refuses and names the smallest shift it could settle.
+- **There is no peeking.** The verdict is refused until the test is over, because stopping
+  on a good day makes chance look like success. A plan edited after the coins were flipped
+  is refused too.
+- **Days count as the coin assigned them**, followed or not. Skipped days make the test
+  weaker, not unfair, so do not leave them out. This suits timers and automations.
+
+The meter file is the hourly CSV that distributors and [Datadis](https://datadis.es) let
+you download: columns `Fecha`, `Hora` and `Consumo_kWh` or `AE_kWh`, separated by
+semicolons, commas or tabs. A file that cannot be read for certain is refused. It is read
+on your computer and sent nowhere, and the supply code (CUPS) is never kept or shown.
+With `--json` the two documents are `vatio.trial_plan/v1` and `vatio.trial_verdict/v1`.
+
+The method was checked on [real readings from 2,253 homes](https://zenodo.org/records/7362094)
+(GoiEner cooperative, CC BY 4.0), with shifts of 0.5, 1 and 2 kWh a day added to them and
+every day followed:
+
+| In the tests vatio agreed to run | Says it worked | Says it did not | Cannot tell |
+|---|---|---|---|
+| Nothing moved | 1% | 88% | 11% |
+| Exactly the smallest shift that counts was moved | 87% | 2% | 10% |
+| The same, with 3 in 10 days not followed | 52% | 12% | 36% |
+
+Those tests ran in winter. The chance of an answer that the plan states is an average over
+the past year, and came out about 5 points too high there; in summer it was slightly too
+low. A home meter gives one total per hour, so the test cannot say which appliance moved,
+and it does not judge cuts in total use, which are too small against the daily variation
+to be seen reliably.
 
 ### The outlook
 
@@ -153,8 +223,10 @@ Shell completions: `vatio completions zsh > ~/.zfunc/_vatio` (also `bash`, `fish
 
 ### As an MCP server
 
-`vatio mcp` serves five read-only tools over stdio: `get_current_price`, `get_prices`,
-`find_cheapest_window`, `get_price_outlook` and `get_grid_status`. Each returns, as
+`vatio mcp` serves seven tools over stdio: `get_current_price`, `get_prices`,
+`find_cheapest_window`, `get_price_outlook`, `get_grid_status`, `plan_habit_trial` and
+`judge_habit_trial`. All only read, except that `plan_habit_trial` saves its plan to a new
+file. Each returns, as
 structured content, the same document the matching command prints with `--json`, and
 declares the same schema that `vatio schema` prints for it.
 
@@ -191,7 +263,7 @@ The JSON output is a contract:
 - **Times are RFC 3339 with the Madrid offset** (`2026-10-25T02:00:00+02:00`), which is
   the only form that tells the two 02:00 hours of the autumn clock change apart.
   Intervals are `[start, end)`.
-- **Every document lists its `sources`**: who published the data, the request made,
+- **Every document with Red Eléctrica's data lists its `sources`**: who published the data, the request made,
   and when the publisher last updated it.
 - **Errors are one JSON object on stderr**, stdout stays empty, and the exit code says
   what kind of failure it was.
@@ -273,7 +345,7 @@ Tests never touch the network. `VATIO_API_URL` points the tool at another server
 deterministic. After changing an output type, regenerate the committed schemas:
 
 ```sh
-for n in prices now cheapest outlook grid error; do cargo run -q -- schema $n > schema/$n.json; done
+for n in prices now cheapest outlook grid trial-plan trial-verdict error; do cargo run -q -- schema $n > schema/$n.json; done
 ```
 
 Releases are built by [dist](https://github.com/axodotdev/cargo-dist); see

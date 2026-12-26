@@ -20,6 +20,7 @@ use crate::{
     model::{Cheapest, Grid, Market, Now, Outlook, Prices, standard_formats},
     service::{CheapestQuery, Vatio},
     time,
+    trial::{self, Hours, TrialPlan, TrialQuery, TrialVerdict},
 };
 
 const INSTRUCTIONS: &str = "Spain's electricity prices and grid status from Red Eléctrica's public REData API. \
@@ -36,7 +37,11 @@ labelled 'published' or 'estimated'; say which when you report one. When you rep
 the source and its updated_at from the result's `sources`. When a tool fails, its result text is \
 JSON: {\"schema\",\"error\":{\"code\",\"message\",\"hint\",\"retryable\"}}; malformed arguments are rejected \
 before the tool runs, with a plain message. Code 'blocked' means the provider's bot protection \
-refused a valid request at random: wait a few seconds and call again.";
+refused a valid request at random: wait a few seconds and call again. \
+To find out whether running something at other hours really moves a home's use, call \
+plan_habit_trial, have the person follow the days it returns, and call judge_habit_trial once the \
+test is over and the meter file covers it. Give the verdict as the result's `summary` words it: \
+'cannot_tell' is not a failure of the habit and not a success.";
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -86,6 +91,33 @@ pub struct OutlookArgs {
     /// How long the run lasts, in whole minutes (1 to 1440). Example: 180 for a 3-hour cycle.
     #[schemars(range(min = 1, max = 1440))]
     pub duration_minutes: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanTrialArgs {
+    /// Absolute paths of the home's hourly meter files (CSV from the distributor or Datadis), covering its past. Usually one.
+    pub meter_files: Vec<String>,
+    /// The hours the appliance runs in now, whole hours, wide enough for the whole run. Example: "20:00-23:00".
+    pub usual_hours: String,
+    /// The hours to try instead. Example: "03:00-06:00".
+    pub new_hours: String,
+    /// The smallest shift the person would call a success, in kWh a day averaged over the days of the new habit. Ask them. It should be less than the appliance uses, or a good result may read as a failure.
+    pub at_least_kwh_per_day: f64,
+    /// First test day, YYYY-MM-DD. Defaults to the next test day that has not begun.
+    #[serde(default)]
+    pub first_day: Option<String>,
+    /// Absolute path of a new JSON file to keep the plan in. The verdict needs it. An existing file is never replaced.
+    pub save_to: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JudgeTrialArgs {
+    /// Absolute path of the plan saved by plan_habit_trial.
+    pub plan_file: String,
+    /// Absolute paths of the home's hourly meter files covering the whole test. Usually one.
+    pub meter_files: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -207,6 +239,65 @@ impl Server {
     )]
     async fn get_grid_status(&self) -> Result<Json<Grid>, String> {
         self.vatio.grid().await.map(Json).map_err(fail)
+    }
+
+    #[tool(
+        name = "plan_habit_trial",
+        description = "Plan a fair test of whether running something at other hours (water heater, car, dishwasher) really moves this home's electricity use. A coin picks which days follow the new hours. Works out from the home's past meter readings how long the test must run (2 to 8 weeks), and refuses one that could not reach an answer, saying what could. Saves the plan to a file and returns it, day by day. Reads local files only; nothing is sent anywhere.",
+        annotations(
+            title = "Plan a test of a new habit",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn plan_habit_trial(
+        &self,
+        Parameters(args): Parameters<PlanTrialArgs>,
+    ) -> Result<Json<TrialPlan>, String> {
+        let run = || {
+            let now = self.vatio.now();
+            let query = TrialQuery {
+                usual: Hours::parse(&args.usual_hours)?,
+                instead: Hours::parse(&args.new_hours)?,
+                at_least_kwh: args.at_least_kwh_per_day,
+                start: args
+                    .first_day
+                    .as_deref()
+                    .map(|day| time::parse_day(day, now))
+                    .transpose()?,
+            };
+            let plan = trial::plan(&crate::meter::Meter::read(&args.meter_files)?, &query, now)?;
+            plan.save(args.save_to.as_ref())?;
+            Ok(plan)
+        };
+        run().map(Json).map_err(fail)
+    }
+
+    #[tool(
+        name = "judge_habit_trial",
+        description = "The verdict on a finished test from plan_habit_trial, read from the home's meter file: 'worked', 'did_not_work' or 'cannot_tell', with the kWh a day that moved and its 95% interval. Fails with code 'not_available' and retryable=true until the test has ended and the file covers it; do not estimate a result before then. Reads local files only; nothing is sent anywhere.",
+        annotations(
+            title = "Judge a test of a new habit",
+            read_only_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn judge_habit_trial(
+        &self,
+        Parameters(args): Parameters<JudgeTrialArgs>,
+    ) -> Result<Json<TrialVerdict>, String> {
+        let run = || {
+            let plan = trial::read_plan(args.plan_file.as_ref())?;
+            trial::verdict(
+                &plan,
+                &crate::meter::Meter::read(&args.meter_files)?,
+                self.vatio.now(),
+            )
+        };
+        run().map(Json).map_err(fail)
     }
 }
 

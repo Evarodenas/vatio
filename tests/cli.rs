@@ -935,7 +935,16 @@ async fn schema_command_documents_every_output() {
     let env = Env::new("schema").await;
     let out = env.run(&["schema"]).await;
     let all: Value = serde_json::from_slice(&out.stdout).unwrap();
-    for name in ["prices", "now", "cheapest", "outlook", "grid", "error"] {
+    for name in [
+        "prices",
+        "now",
+        "cheapest",
+        "outlook",
+        "grid",
+        "trial-plan",
+        "trial-verdict",
+        "error",
+    ] {
         assert_eq!(all[name]["type"], "object", "{name}");
     }
     assert!(
@@ -951,11 +960,20 @@ async fn schema_command_documents_every_output() {
 
 /// The committed schemas under `schema/` are the published contract. A change to an
 /// output type must show up there, in review. Regenerate with:
-/// `for n in prices now cheapest outlook grid error; do vatio schema $n > schema/$n.json; done`
+/// `for n in prices now cheapest outlook grid trial-plan trial-verdict error; do vatio schema $n > schema/$n.json; done`
 #[tokio::test(flavor = "multi_thread")]
 async fn committed_schemas_match_the_code() {
     let env = Env::new("schema-files").await;
-    for name in ["prices", "now", "cheapest", "outlook", "grid", "error"] {
+    for name in [
+        "prices",
+        "now",
+        "cheapest",
+        "outlook",
+        "grid",
+        "trial-plan",
+        "trial-verdict",
+        "error",
+    ] {
         let path = format!("{}/schema/{name}.json", env!("CARGO_MANIFEST_DIR"));
         let committed: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let current: Value =
@@ -1045,12 +1063,16 @@ async fn mcp_server_exposes_the_same_documents_as_the_cli() {
             "get_current_price",
             "get_grid_status",
             "get_price_outlook",
-            "get_prices"
+            "get_prices",
+            "judge_habit_trial",
+            "plan_habit_trial"
         ]
     );
     for tool in tools {
+        // Planning a trial writes the plan to a file; everything else only reads.
         assert_eq!(
-            tool["annotations"]["readOnlyHint"], true,
+            tool["annotations"]["readOnlyHint"],
+            tool["name"] != "plan_habit_trial",
             "{}",
             tool["name"]
         );
