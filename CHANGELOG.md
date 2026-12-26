@@ -21,7 +21,7 @@ First version.
 - `trial plan` and `trial verdict` commands: a fair test of whether running something at
   other hours moves a home's use. A coin picks the days, the home's own past sets the
   length, and its hourly meter file gives the verdict: worked, did not work, or cannot
-  tell. New documents `vatio.trial_plan/v1` and `vatio.trial_verdict/v1`.
+  tell. New documents `vatio.trial-plan/v1` and `vatio.trial-verdict/v1`.
 - Built-in MCP server (`vatio mcp`) with seven tools that return the same documents as the
   commands.
 - On-disk cache of complete price days. Ended days are kept; today and tomorrow are

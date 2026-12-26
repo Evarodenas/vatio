@@ -72,7 +72,10 @@ pub fn verdict(doc: &TrialVerdict) -> String {
     };
     let mut out = format!(
         "{style}{headline}{style:#} · {} instead of {} · {} days from {}\n\n",
-        doc.new_hours, doc.usual_hours, doc.length_days, doc.first_day,
+        doc.new_hours,
+        doc.usual_hours,
+        doc.length_days,
+        doc.first_day.strftime("%a %-d %b"),
     );
     // The summary opens with the headline; what follows it is the explanation.
     let detail = doc.summary[headline.len()..].trim_start_matches([':', ' ']);
@@ -97,7 +100,7 @@ pub fn verdict(doc: &TrialVerdict) -> String {
         let _ = writeln!(
             out,
             "    {label:<20} {:>+7.2}   {DIM}({:+.2} to {:+.2}){DIM:#}",
-            e.kwh_per_day, e.low, e.high
+            e.kwh_per_day, e.low_kwh_per_day, e.high_kwh_per_day
         );
     }
     let _ = writeln!(

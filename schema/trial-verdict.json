@@ -3,7 +3,8 @@
     "Estimate": {
       "description": "An estimate with its 95% interval, in kWh a day.",
       "properties": {
-        "high": {
+        "high_kwh_per_day": {
+          "description": "Upper end of the interval.",
           "format": "double",
           "type": "number"
         },
@@ -11,15 +12,16 @@
           "format": "double",
           "type": "number"
         },
-        "low": {
+        "low_kwh_per_day": {
+          "description": "Lower end of the interval.",
           "format": "double",
           "type": "number"
         }
       },
       "required": [
         "kwh_per_day",
-        "low",
-        "high"
+        "low_kwh_per_day",
+        "high_kwh_per_day"
       ],
       "type": "object"
     },
@@ -60,6 +62,7 @@
       "description": "Change in the usual hours on days of the new habit. Negative is less use."
     },
     "first_day": {
+      "description": "The date the first test day starts on, `YYYY-MM-DD`.",
       "type": "string"
     },
     "length_days": {
@@ -87,12 +90,17 @@
       "type": "integer"
     },
     "schema": {
-      "const": "vatio.trial_verdict/v1",
-      "description": "Always `vatio.trial_verdict/v1`.",
+      "const": "vatio.trial-verdict/v1",
+      "description": "Always `vatio.trial-verdict/v1`.",
       "type": "string"
     },
     "summary": {
       "description": "The verdict in words. Quote this rather than rewording it.",
+      "type": "string"
+    },
+    "timezone": {
+      "const": "Europe/Madrid",
+      "description": "Always `Europe/Madrid`.",
       "type": "string"
     },
     "usual_hours": {
@@ -104,6 +112,7 @@
   },
   "required": [
     "schema",
+    "timezone",
     "verdict",
     "summary",
     "usual_hours",

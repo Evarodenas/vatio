@@ -10,6 +10,8 @@
 //! coin flips are derived from those choices, so a plan edited afterwards no longer
 //! matches its own days and is refused.
 
+use std::ops::Range;
+
 use jiff::{Timestamp, ToSpan, civil::Date};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -21,8 +23,8 @@ use crate::{
     time::{self, LocalTime, madrid},
 };
 
-pub const SCHEMA_PLAN: &str = "vatio.trial_plan/v1";
-pub const SCHEMA_VERDICT: &str = "vatio.trial_verdict/v1";
+pub const SCHEMA_PLAN: &str = "vatio.trial-plan/v1";
+pub const SCHEMA_VERDICT: &str = "vatio.trial-verdict/v1";
 
 /// Lengths a test can have. Whole fortnights keep every weekday equally represented.
 const LENGTHS: [usize; 4] = [14, 28, 42, 56];
@@ -32,6 +34,13 @@ const ENOUGH: f64 = 0.80;
 const REPLAYS: usize = 400;
 /// The past used for it: the last year at most.
 const HISTORY_DAYS: usize = 365;
+/// The same weekday a year earlier.
+const YEAR_BACK: i64 = 364;
+/// Replays that resemble the coming test start up to this many days after that date.
+const SEASON_DAYS: i64 = 28;
+/// With fewer such starts than this, the latest weeks stand in for the season.
+const SEASON_STARTS: usize = 15;
+const LATEST_DAYS: usize = 42;
 /// Chance of error allowed on each side of the 95% interval.
 const TAIL: f64 = 0.025;
 /// With fewer pairs than this no result could be told from chance.
@@ -276,7 +285,7 @@ pub enum Habit {
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct PlanDay {
-    /// The date this test day starts on.
+    /// The date this test day starts on, `YYYY-MM-DD`.
     #[schemars(with = "String")]
     pub day: Date,
     pub habit: Habit,
@@ -288,9 +297,11 @@ pub struct PlanDay {
 /// A coin-flip test of one habit, fixed before it starts.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct TrialPlan {
-    /// Always `vatio.trial_plan/v1`.
+    /// Always `vatio.trial-plan/v1`.
     #[schemars(extend("const" = SCHEMA_PLAN))]
     pub schema: &'static str,
+    /// Always `Europe/Madrid`.
+    #[schemars(extend("const" = "Europe/Madrid"))]
     pub timezone: &'static str,
     pub created_at: LocalTime,
     /// The hours the use normally falls in, such as `20:00-23:00`.
@@ -299,6 +310,7 @@ pub struct TrialPlan {
     pub new_hours: String,
     /// The smallest shift that counts as success, averaged over the days of the new habit.
     pub at_least_kwh_per_day: f64,
+    /// The date the first test day starts on, `YYYY-MM-DD`.
     #[schemars(with = "String")]
     pub first_day: Date,
     /// Number of test days. Half follow the new habit.
@@ -310,7 +322,8 @@ pub struct TrialPlan {
     pub ends_at: LocalTime,
     /// The chance, in percent, that the test gives a definite answer: "worked" if the
     /// habit moves `at_least_kwh_per_day`, "did not work" if it moves nothing. The lower
-    /// of the two. From replaying the test on this home's past, with every day followed.
+    /// of the two. From replaying the test on this home's past, with every day followed:
+    /// on all of it, and on the same season or the latest weeks, whichever is lower.
     pub chance_of_answer_percent: f64,
     pub history: History,
     /// The coin's seed. The days are derived from it and from the choices above.
@@ -321,8 +334,10 @@ pub struct TrialPlan {
 /// The past readings a plan was worked out from.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct History {
+    /// First day of the readings used, `YYYY-MM-DD`.
     #[schemars(with = "String")]
     pub from: Date,
+    /// Last day of the readings used, `YYYY-MM-DD`.
     #[schemars(with = "String")]
     pub to: Date,
     /// Days in that range with every needed hour measured.
@@ -404,19 +419,55 @@ impl Terms {
     }
 }
 
-/// The home's past: use in the usual and in the new hours, one entry per complete day.
-type Past = [(f64, f64)];
+/// The home's past, one entry per complete day.
+struct Past {
+    dates: Vec<Date>,
+    /// Use in the usual and in the new hours.
+    uses: Vec<(f64, f64)>,
+}
 
-/// Replays the test on stretches of the past, each with its own coin flips. Returns the
+impl Past {
+    fn len(&self) -> usize {
+        self.uses.len()
+    }
+
+    /// Where the replays of a test of `length` days may start so as to resemble one that
+    /// starts on `first_day`: around the same dates a year ago or, in a shorter past, in
+    /// the latest weeks.
+    fn alike(&self, first_day: Date, length: usize) -> Result<Range<usize>> {
+        let starts = self.len() - length + 1;
+        let year_ago = first_day
+            .checked_sub(YEAR_BACK.days())
+            .map_err(|_| out_of_range(first_day))?;
+        let until = year_ago
+            .checked_add(SEASON_DAYS.days())
+            .map_err(|_| out_of_range(first_day))?;
+        let from = self.dates.partition_point(|day| *day < year_ago);
+        let to = self.dates.partition_point(|day| *day <= until).min(starts);
+        Ok(if from + SEASON_STARTS <= to {
+            from..to
+        } else {
+            starts.saturating_sub(LATEST_DAYS + 1)..starts
+        })
+    }
+}
+
+/// Replays the test on stretches of the past that begin within `starts`, each with its own coin flips. Returns the
 /// share that would say "worked" with an appliance of `size` kWh following the coin,
 /// and the share that would say "did not work" with nothing moved.
-fn replay(past: &Past, length: usize, size: f64, at_least: f64) -> (f64, f64) {
+fn replay(
+    uses: &[(f64, f64)],
+    starts: &Range<usize>,
+    length: usize,
+    size: f64,
+    at_least: f64,
+) -> (f64, f64) {
     let flip = SignFlip::new(length / 2);
     let mut rng = Rng(length as u64);
     let (mut worked, mut did_not) = (0, 0);
     for _ in 0..REPLAYS {
-        let start = rng.below(past.len() - length + 1);
-        let (idle, moved): (Vec<f64>, Vec<f64>) = past[start..start + length]
+        let start = starts.start + rng.below(starts.len());
+        let (idle, moved): (Vec<f64>, Vec<f64>) = uses[start..start + length]
             .as_chunks::<2>()
             .0
             .iter()
@@ -444,13 +495,23 @@ fn moved_between(new: (f64, f64), usual: (f64, f64)) -> f64 {
     ((new.1 - new.0) - (usual.1 - usual.0)) / 2.0
 }
 
-/// The chance of a definite answer from a test of `length` days, if the habit moves
-/// `at_least` kWh a day on average, or nothing.
-fn chance(past: &Past, length: usize, at_least: f64) -> f64 {
+/// The chance of a definite answer from a test of `length` days that starts on
+/// `first_day`, if the habit moves `at_least` kWh a day on average, or nothing.
+///
+/// Homes are more irregular in some seasons than in others, so this is the lower of two
+/// chances: over the whole past, and over the part most like the coming test.
+fn chance(past: &Past, first_day: Date, length: usize, at_least: f64) -> Result<f64> {
+    let whole = chance_within(past, &(0..past.len() - length + 1), length, at_least);
+    let alike = chance_within(past, &past.alike(first_day, length)?, length, at_least);
+    Ok(whole.min(alike))
+}
+
+fn chance_within(past: &Past, starts: &Range<usize>, length: usize, at_least: f64) -> f64 {
+    let covered = &past.uses[starts.start..starts.end - 1 + length];
     let average =
-        |size: f64| past.iter().map(|day| day.0.min(size)).sum::<f64>() / past.len() as f64;
+        |size: f64| covered.iter().map(|day| day.0.min(size)).sum::<f64>() / covered.len() as f64;
     // The appliance size that moves `at_least` on the average day.
-    let (mut low, mut high) = (0.0, past.iter().map(|day| day.0).fold(0.0, f64::max));
+    let (mut low, mut high) = (0.0, covered.iter().map(|day| day.0).fold(0.0, f64::max));
     for _ in 0..40 {
         let middle = (low + high) / 2.0;
         if average(middle) < at_least {
@@ -459,7 +520,7 @@ fn chance(past: &Past, length: usize, at_least: f64) -> f64 {
             high = middle;
         }
     }
-    let (worked, did_not) = replay(past, length, high, at_least);
+    let (worked, did_not) = replay(&past.uses, starts, length, high, at_least);
     worked.min(did_not)
 }
 
@@ -505,11 +566,12 @@ fn plan_with_seed(
         .checked_sub(((HISTORY_DAYS - 1) as i64).days())
         .map_err(|_| out_of_range(to))?;
     let from = file_from.max(year_ago);
-    let past: Vec<(f64, f64)> = from
+    let (dates, uses) = from
         .series(1.day())
         .take_while(|day| *day <= to)
-        .filter_map(|day| habit.uses(meter, day))
-        .collect();
+        .filter_map(|day| Some((day, habit.uses(meter, day)?)))
+        .unzip();
+    let past = Past { dates, uses };
     if past.len() < 2 * LENGTHS[0] {
         return Err(Error::usage(format!(
             "the meter file has {} complete days; at least {} are needed to tell how long a test \
@@ -519,7 +581,7 @@ fn plan_with_seed(
         )));
     }
 
-    let there = mean(&past.iter().map(|day| day.0).collect::<Vec<_>>());
+    let there = mean(&past.uses.iter().map(|day| day.0).collect::<Vec<_>>());
     if there < at_least {
         return Err(Error::usage(format!(
             "this home uses {there:.2} kWh a day on average between {}, so {at_least} kWh a day \
@@ -529,17 +591,17 @@ fn plan_with_seed(
     }
 
     let possible: Vec<usize> = LENGTHS.into_iter().filter(|n| *n <= past.len()).collect();
-    let chosen = possible
-        .iter()
-        .map(|&length| (length, chance(&past, length, at_least)))
-        .find(|(_, chance)| *chance >= ENOUGH);
+    let mut chosen = None;
+    for &length in &possible {
+        let chance = chance(&past, first_day, length, at_least)?;
+        if chance >= ENOUGH {
+            chosen = Some((length, chance));
+            break;
+        }
+    }
     let Some((length, chance)) = chosen else {
-        return Err(refusal(
-            &past,
-            *possible.last().expect("28 days fit"),
-            at_least,
-            there,
-        ));
+        let longest = *possible.last().expect("28 days fit");
+        return Err(refusal(&past, first_day, longest, at_least, there)?);
     };
 
     let terms = Terms {
@@ -573,18 +635,26 @@ fn plan_with_seed(
 }
 
 /// Why no test is offered, and what would change that.
-fn refusal(past: &Past, longest: usize, at_least: f64, there: f64) -> Error {
-    let reached = chance(past, longest, at_least);
+fn refusal(
+    past: &Past,
+    first_day: Date,
+    longest: usize,
+    at_least: f64,
+    there: f64,
+) -> Result<Error> {
+    let reached = chance(past, first_day, longest, at_least)?;
     // In tenths of a kWh: the smallest shift that the longest test would settle.
     let (mut fails, mut works) = (
         (at_least * 10.0).floor() as i64,
         (there * 10.0).floor() as i64,
     );
-    let settles = |tenths: i64| chance(past, longest, tenths as f64 / 10.0) >= ENOUGH;
-    let advice = if works > fails && settles(works) {
+    let settles = |tenths: i64| {
+        chance(past, first_day, longest, tenths as f64 / 10.0).map(|chance| chance >= ENOUGH)
+    };
+    let advice = if works > fails && settles(works)? {
         while works - fails > 1 {
             let middle = i64::midpoint(works, fails);
-            if settles(middle) {
+            if settles(middle)? {
                 works = middle;
             } else {
                 fails = middle;
@@ -602,12 +672,12 @@ fn refusal(past: &Past, longest: usize, at_least: f64, there: f64) -> Error {
     } else {
         ""
     };
-    Error::usage(format!(
+    Ok(Error::usage(format!(
         "this home's use varies too much to test a shift of {at_least} kWh a day: after {longest} \
          days the chance of a definite answer would be {:.0}%, and {:.0}% is needed. {advice}{history}",
         reached * 100.0,
         ENOUGH * 100.0
-    ))
+    )))
 }
 
 impl TrialPlan {
@@ -655,21 +725,27 @@ pub enum Verdict {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct Estimate {
     pub kwh_per_day: f64,
-    pub low: f64,
-    pub high: f64,
+    /// Lower end of the interval.
+    pub low_kwh_per_day: f64,
+    /// Upper end of the interval.
+    pub high_kwh_per_day: f64,
 }
 
 /// What the meter says about a finished test.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct TrialVerdict {
-    /// Always `vatio.trial_verdict/v1`.
+    /// Always `vatio.trial-verdict/v1`.
     #[schemars(extend("const" = SCHEMA_VERDICT))]
     pub schema: &'static str,
+    /// Always `Europe/Madrid`.
+    #[schemars(extend("const" = "Europe/Madrid"))]
+    pub timezone: &'static str,
     pub verdict: Verdict,
     /// The verdict in words. Quote this rather than rewording it.
     pub summary: String,
     pub usual_hours: String,
     pub new_hours: String,
+    /// The date the first test day starts on, `YYYY-MM-DD`.
     #[schemars(with = "String")]
     pub first_day: Date,
     #[schemars(schema_with = "count")]
@@ -813,8 +889,8 @@ fn judge(terms: &Terms, pairs: &[[(f64, f64); 2]], pairs_planned: usize) -> Tria
         let (low, high) = flip.interval(&differences);
         Estimate {
             kwh_per_day: mean(&differences),
-            low,
-            high,
+            low_kwh_per_day: low,
+            high_kwh_per_day: high,
         }
     };
     let moved = estimate(&moved_between);
@@ -824,17 +900,20 @@ fn judge(terms: &Terms, pairs: &[[(f64, f64); 2]], pairs_planned: usize) -> Tria
 
     let at_least = terms.at_least();
     // More use in the new hours with none leaving the usual ones is not a shift.
-    let only_added = net.low > 0.0 && usual_change.high >= 0.0;
-    let verdict = if moved.high < at_least {
+    let only_added = net.low_kwh_per_day > 0.0 && usual_change.high_kwh_per_day >= 0.0;
+    let verdict = if moved.high_kwh_per_day < at_least {
         Verdict::DidNotWork
-    } else if moved.low > 0.0 && !only_added {
+    } else if moved.low_kwh_per_day > 0.0 && !only_added {
         Verdict::Worked
     } else {
         Verdict::CannotTell
     };
 
     let (usual, new) = (terms.habit.usual, terms.habit.instead);
-    let range = format!("95% interval {:.2} to {:.2}", moved.low, moved.high);
+    let range = format!(
+        "95% interval {:.2} to {:.2}",
+        moved.low_kwh_per_day, moved.high_kwh_per_day
+    );
     let shift = format!("{:.2} kWh a day", moved.kwh_per_day);
     let mut summary = match verdict {
         Verdict::Worked => {
@@ -842,7 +921,7 @@ fn judge(terms: &Terms, pairs: &[[(f64, f64); 2]], pairs_planned: usize) -> Tria
                 "It worked: {shift} moved from {usual} to {new} on days of the new habit ({range})."
             )
         }
-        Verdict::DidNotWork if moved.low > 0.0 => format!(
+        Verdict::DidNotWork if moved.low_kwh_per_day > 0.0 => format!(
             "It did not work: some use moved, {shift} ({range}), but less than the {at_least} kWh \
              a day the plan set as success."
         ),
@@ -850,7 +929,7 @@ fn judge(terms: &Terms, pairs: &[[(f64, f64); 2]], pairs_planned: usize) -> Tria
             "It did not work: the new habit did not move {at_least} kWh a day from {usual} to \
              {new}. The estimate is {shift} ({range})."
         ),
-        Verdict::CannotTell if moved.low > 0.0 => format!(
+        Verdict::CannotTell if moved.low_kwh_per_day > 0.0 => format!(
             "The data cannot tell: use rose at {new} on days of the new habit, but did not clearly \
              fall at {usual}. That looks like extra use, not use that moved."
         ),
@@ -859,12 +938,12 @@ fn judge(terms: &Terms, pairs: &[[(f64, f64); 2]], pairs_planned: usize) -> Tria
              the {at_least} kWh a day the plan set as success ({range})."
         ),
     };
-    if verdict == Verdict::Worked && net.low > 0.0 {
+    if verdict == Verdict::Worked && net.low_kwh_per_day > 0.0 {
         summary += &format!(
             " The two together rose by {:.2} kWh a day, so part of it is extra use.",
             net.kwh_per_day
         );
-    } else if verdict == Verdict::Worked && net.high < 0.0 {
+    } else if verdict == Verdict::Worked && net.high_kwh_per_day < 0.0 {
         summary += &format!(
             " The two together fell by {:.2} kWh a day, so part of it was saved, not moved.",
             -net.kwh_per_day
@@ -873,11 +952,12 @@ fn judge(terms: &Terms, pairs: &[[(f64, f64); 2]], pairs_planned: usize) -> Tria
 
     let shown = |e: Estimate| Estimate {
         kwh_per_day: round(e.kwh_per_day, 3),
-        low: round(e.low, 3),
-        high: round(e.high, 3),
+        low_kwh_per_day: round(e.low_kwh_per_day, 3),
+        high_kwh_per_day: round(e.high_kwh_per_day, 3),
     };
     TrialVerdict {
         schema: SCHEMA_VERDICT,
+        timezone: time::ZONE,
         verdict,
         summary,
         usual_hours: usual.to_string(),
@@ -1132,13 +1212,48 @@ mod tests {
     }
 
     #[test]
+    fn the_stated_chance_allows_for_a_restless_season() {
+        // Calm for a year, except for eight weeks from the test's date a year ago.
+        let first = day("2025-11-24");
+        let mut rng = Rng(5);
+        let meter = Meter::from_days((0..365).map(|n| {
+            let swing = if n < 56 { 3.0 } else { 0.3 };
+            let evening = 1.0 + swing * (rng.below(1000) as f64 / 1000.0);
+            let hours = std::array::from_fn(|hour| {
+                let kwh = if (20..23).contains(&hour) {
+                    evening
+                } else {
+                    0.2
+                };
+                Some(Reading {
+                    kwh,
+                    measured: true,
+                })
+            });
+            (add_days(first, n).unwrap(), hours)
+        }));
+        let planned = |start: &str| {
+            let mut query = query();
+            query.start = Some(day(start));
+            plan_with_seed(&meter, &query, now(), 1).unwrap()
+        };
+        let (restless, calm) = (planned("2026-11-27"), planned("2027-05-01"));
+        assert!(
+            restless.length_days > calm.length_days,
+            "{} and {}",
+            restless.length_days,
+            calm.length_days
+        );
+    }
+
+    #[test]
     fn verdicts_follow_what_the_home_did() {
         let plan = plan_with_seed(&home(86, 0.5, untouched), &query(), now(), 1).unwrap();
 
         let moved = judged(&plan, &after(&plan, -0.6, 0.6)).unwrap();
         assert_eq!(moved.verdict, Verdict::Worked, "{}", moved.summary);
         assert!(
-            moved.moved.low <= 1.8 && 1.8 <= moved.moved.high,
+            moved.moved.low_kwh_per_day <= 1.8 && 1.8 <= moved.moved.high_kwh_per_day,
             "{moved:?}"
         );
 
