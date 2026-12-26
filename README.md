@@ -26,6 +26,7 @@ Cheapest 3h on PVPC · searched Thu 26 Nov 21:10 → Fri 27 Nov 24:00 · €/kWh
 | `vatio outlook <duration>` | Which day and hour is cheapest over the next several days? Days not published yet are estimated. |
 | `vatio grid` | How much is Spain consuming right now, and how renewable is the mix? |
 | `vatio trial plan` / `verdict` | Does running something at other hours really move my home's use? |
+| `vatio price-setter <YYYY-MM-DD>` | Which bid set the wholesale price in each quarter-hour? For days at least 90 days ago. |
 | `vatio mcp` | The same answers as tools for an AI agent (MCP over stdio). |
 | `vatio schema [name]` | JSON Schemas of everything the tool outputs. |
 
@@ -194,6 +195,41 @@ and between 65% and 90% in the four years before, when prices swung more from on
 the next. It is an estimate from recent days, not a forecast of the weather or the
 market.
 
+### Who set the price
+
+The wholesale price of each quarter-hour is set in an auction, by the bid that was accepted
+only in part. OMIE, the market operator, publishes every bid with its unit's name 90 days
+later. `vatio price-setter` finds the one at the margin:
+
+```console
+$ vatio price-setter 2026-08-05 --at 21:05
+Who set the price · Wed 5 Aug 2026 · €/MWh, wholesale
+
+  21:00–21:15    189.91   UGH. DUERO (DUER), selling
+
+  The price is set by the bid that was accepted only in part.
+  Names are OMIE's for the bidding unit, not its owner. Setting a price is how the
+  auction works, not a sign of wrongdoing.
+  Source: OMIE (operador del mercado ibérico de energía)
+```
+
+Without `--at` it lists the whole day. It names a bid only when the files show it:
+
+- **One bid** set the price in 57% of quarter-hours in August 2026. In 30% several bids tied
+  at the same price, and none of them is singled out.
+- **The other 13% have no such bid.** In nearly all of those the link with France had room
+  left, so both sides had one price and it was most likely set in France or beyond, where
+  bids are not public. A `*` marks every quarter-hour that shared its price with France:
+  even when a bid here is named, one there may have been at the margin too.
+- **The setter can be a buyer**, such as a pumped-storage plant, or be in Portugal, which
+  shares the auction.
+
+This is a lookup, not a model. In every one of the 8,448 quarter-hours checked (January,
+August and 1 to 26 September 2026), each part-accepted bid was at exactly the published
+price. The first day asked for in a month downloads up to 110 MB; the rest of that month is
+then kept in a small file. Days start on 1 October 2025, when the auction moved to
+quarter-hours. It is not one of the MCP tools, because of the size of the download.
+
 ## Install
 
 ```sh
@@ -254,7 +290,7 @@ The JSON output is a contract:
 
 - **One object per run on stdout**, each naming its own version in `schema`
   (`vatio.prices/v1`, `vatio.now/v1`, `vatio.cheapest/v1`, `vatio.outlook/v1`,
-  `vatio.grid/v1`; errors are `vatio.error/v1`).
+  `vatio.grid/v1`, `vatio.price-setter/v1`; errors are `vatio.error/v1`).
   The schemas are committed under [`schema/`](schema) and a test fails if code and
   schema drift apart. From the first release on, fields are only ever added within a
   version, so ignore the ones you do not know.
@@ -280,11 +316,11 @@ exit 3
 | 1 | `internal` | Bug in vatio | no |
 | 2 | `usage` | Bad argument: date, duration, flag | after fixing the input |
 | 3 | `not_available` | The data is not published (yet) | later, when `retryable` is true |
-| 4 | `network`, `upstream`, `blocked` | Could not get an answer from Red Eléctrica | yes, see `retryable` |
+| 4 | `network`, `upstream`, `blocked` | Could not get an answer from Red Eléctrica or OMIE | yes, see `retryable` |
 
 ## The data
 
-Everything comes from [REData](https://www.ree.es/en/apidatos), the public API of Red
+Everything except `price-setter` comes from [REData](https://www.ree.es/en/apidatos), the public API of Red
 Eléctrica de España, the Spanish grid operator. No registration, no token.
 
 | | What it is | Resolution | Freshness |
@@ -312,6 +348,10 @@ Things worth knowing:
 - **What PVPC includes** follows the ministry's
   [description of the tariff](https://www.miteco.gob.es/en/energia/energia-electrica/electricidad/contratacion-suministro/precio-voluntario.html).
 
+`price-setter` reads four public files of [OMIE](https://www.omie.es/en/file-access-list),
+also without registration: the bids by unit, the unit names, the prices and the
+interconnectors.
+
 ### Reusing the figures
 
 vatio is an independent project. It is not affiliated with or endorsed by Red Eléctrica
@@ -322,6 +362,9 @@ reused for informational purposes provided the source is named and the date of t
 latest update is given, and asks for written permission for commercial use. That is why
 every output carries both: the `Source … · updated …` line, and `name` and `updated_at`
 in each entry of `sources` in JSON. If you republish a figure, keep them with it.
+
+OMIE's [legal notice](https://www.omie.es/es/aviso-legal) lets its public information be used
+freely as long as the original content is respected and OMIE is cited as the source.
 
 ## Not in scope
 
@@ -340,12 +383,12 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo fmt --check
 ```
 
-Tests never touch the network. `VATIO_API_URL` points the tool at another server and
+Tests never touch the network. `VATIO_API_URL` and `VATIO_OMIE_URL` point the tool at other servers and
 `VATIO_NOW` pins the clock (RFC 3339), which is how the end-to-end tests are made
 deterministic. After changing an output type, regenerate the committed schemas:
 
 ```sh
-for n in prices now cheapest outlook grid trial-plan trial-verdict error; do cargo run -q -- schema $n > schema/$n.json; done
+for n in prices now cheapest outlook grid trial-plan trial-verdict price-setter error; do cargo run -q -- schema $n > schema/$n.json; done
 ```
 
 Releases are built by [dist](https://github.com/axodotdev/cargo-dist); see

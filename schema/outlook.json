@@ -17,13 +17,32 @@
     },
     "Dataset": {
       "description": "What one upstream request supplied.",
-      "enum": [
-        "prices",
-        "demand",
-        "generation",
-        "emissions"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "prices",
+            "demand",
+            "generation",
+            "emissions"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "bids",
+          "description": "The bids of the day-ahead auction, offered and accepted.",
+          "type": "string"
+        },
+        {
+          "const": "units",
+          "description": "The names and countries of the bidding units.",
+          "type": "string"
+        },
+        {
+          "const": "interconnectors",
+          "description": "The capacity of the links with neighbouring countries, and what is left of it.",
+          "type": "string"
+        }
+      ]
     },
     "DayKind": {
       "description": "The kind of day, which decides which past days an estimate is averaged from: a\n`weekday` is any day from Monday to Friday. Public holidays get no special\ntreatment: one that falls between Monday and Friday counts as a weekday.",
@@ -236,7 +255,7 @@
           "type": "string"
         },
         "updated_at": {
-          "description": "When the publisher last updated this data. Cite it along with the name.",
+          "description": "When the publisher last updated this data. Cite it along with the name. Null when\nthe publisher does not say.",
           "format": "date-time",
           "type": [
             "string",

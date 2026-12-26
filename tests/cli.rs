@@ -943,6 +943,7 @@ async fn schema_command_documents_every_output() {
         "grid",
         "trial-plan",
         "trial-verdict",
+        "price-setter",
         "error",
     ] {
         assert_eq!(all[name]["type"], "object", "{name}");
@@ -960,7 +961,7 @@ async fn schema_command_documents_every_output() {
 
 /// The committed schemas under `schema/` are the published contract. A change to an
 /// output type must show up there, in review. Regenerate with:
-/// `for n in prices now cheapest outlook grid trial-plan trial-verdict error; do vatio schema $n > schema/$n.json; done`
+/// `for n in prices now cheapest outlook grid trial-plan trial-verdict price-setter error; do vatio schema $n > schema/$n.json; done`
 #[tokio::test(flavor = "multi_thread")]
 async fn committed_schemas_match_the_code() {
     let env = Env::new("schema-files").await;
@@ -972,6 +973,7 @@ async fn committed_schemas_match_the_code() {
         "grid",
         "trial-plan",
         "trial-verdict",
+        "price-setter",
         "error",
     ] {
         let path = format!("{}/schema/{name}.json", env!("CARGO_MANIFEST_DIR"));

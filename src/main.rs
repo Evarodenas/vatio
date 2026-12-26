@@ -7,6 +7,7 @@ use vatio::{
     mcp,
     meter::Meter,
     model::{Cheapest, Grid, Market, Now, Outlook, Prices},
+    price_setter::{self, PriceSetter},
     render, time,
     trial::{self, Hours, TrialPlan, TrialQuery, TrialVerdict},
     trial_render,
@@ -22,6 +23,7 @@ Examples:
   vatio grid                         Demand right now and how renewable the mix is
   vatio trial plan meter.csv --usual 20:00-23:00 --instead 03:00-06:00 --at-least 1
                                      Test whether a change of hours really moves use
+  vatio price-setter 2026-08-05      Which bid set each wholesale price that day
   vatio prices --market spot --json  Quarter-hourly wholesale prices as JSON
 
 Exit codes:
@@ -29,7 +31,7 @@ Exit codes:
   1  internal error
   2  invalid usage
   3  data not available (for example tomorrow's prices before they are published)
-  4  no answer from Red Eléctrica: network, upstream error or its bot protection
+  4  no answer from Red Eléctrica or OMIE: network, upstream error, bot protection
 
 Environment:
   VATIO_CACHE_DIR   where complete price days are cached
@@ -37,9 +39,11 @@ Environment:
   VATIO_NO_CACHE    set to 1 to disable the cache
   VATIO_API_URL     alternative REData base URL (its data is cached only if
                     VATIO_CACHE_DIR is also set)
+  VATIO_OMIE_URL    alternative base URL for OMIE's files (same rule)
   NO_COLOR          disable colours
 
-Times are Europe/Madrid. Data: Red Eléctrica de España, REData API (no key needed).";
+Times are Europe/Madrid. Data: Red Eléctrica de España, REData API, and OMIE
+for price-setter (no key needed).";
 
 /// Spain's electricity prices and grid status in your terminal, for people and AI agents.
 #[derive(Debug, Parser)]
@@ -120,6 +124,18 @@ enum Command {
     /// computer and sent nowhere.
     #[command(subcommand)]
     Trial(Trial),
+    /// Which bid set Spain's wholesale price, for days at least 90 days ago
+    ///
+    /// Reads the bids OMIE publishes with unit names once their 90 days of
+    /// confidentiality are over. The first day asked for in a month downloads up to
+    /// 110 MB; the other days of that month then need almost nothing.
+    PriceSetter {
+        /// YYYY-MM-DD, Madrid calendar, from 2025-10-01 on
+        day: String,
+        /// Only the quarter-hour containing this time, HH:MM
+        #[arg(long, value_name = "TIME")]
+        at: Option<String>,
+    },
     /// Run as an MCP server over stdio, for AI agents
     ///
     /// Tools: get_prices, get_current_price, find_cheapest_window, get_price_outlook,
@@ -184,6 +200,7 @@ enum SchemaName {
     Grid,
     TrialPlan,
     TrialVerdict,
+    PriceSetter,
     Error,
 }
 
@@ -202,6 +219,7 @@ impl SchemaName {
             Self::Grid => generator.into_root_schema_for::<Grid>(),
             Self::TrialPlan => generator.into_root_schema_for::<TrialPlan>(),
             Self::TrialVerdict => generator.into_root_schema_for::<TrialVerdict>(),
+            Self::PriceSetter => generator.into_root_schema_for::<PriceSetter>(),
             Self::Error => generator.into_root_schema_for::<ErrorReport>(),
         }
     }
@@ -276,6 +294,7 @@ async fn run(cli: &Cli) -> Result<()> {
                     "grid": SchemaName::Grid.schema(),
                     "trial-plan": SchemaName::TrialPlan.schema(),
                     "trial-verdict": SchemaName::TrialVerdict.schema(),
+                    "price-setter": SchemaName::PriceSetter.schema(),
                     "error": SchemaName::Error.schema(),
                 })),
             };
@@ -364,6 +383,18 @@ async fn run(cli: &Cli) -> Result<()> {
         Command::Trial(Trial::Verdict { plan, meter }) => {
             let doc = trial::verdict(&trial::read_plan(plan)?, &Meter::read(meter)?, now)?;
             emit(cli.json, &doc, || trial_render::verdict(&doc))
+        }
+        Command::PriceSetter { day, at } => {
+            let day = time::parse_day(day, now)?;
+            if !cli.json && vatio.price_setter_needs_download(day) {
+                let _ = writeln!(
+                    anstream::stderr(),
+                    "Fetching OMIE's bids for {}: up to 110 MB, once for the month.",
+                    day.strftime("%B %Y")
+                );
+            }
+            let doc = vatio.price_setter(day, at.as_deref()).await?;
+            emit(cli.json, &doc, || price_setter::render(&doc))
         }
         Command::Mcp => mcp::serve(vatio).await,
         Command::Schema { .. } | Command::Completions { .. } => unreachable!("handled above"),
