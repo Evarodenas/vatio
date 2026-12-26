@@ -106,7 +106,7 @@ fn from_meter_file_to_verdict() {
     let saved = std::fs::read_to_string(home.0.join("trial.json")).unwrap();
     assert!(!saved.contains(CUPS) && !human.contains(CUPS));
     let plan: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(plan["schema"], "vatio.trial_plan/v1");
+    assert_eq!(plan["schema"], "vatio.trial-plan/v1");
     let new = new_days(&plan);
     assert_eq!(new.len() as u64 * 2, plan["length_days"].as_u64().unwrap());
 
@@ -129,7 +129,7 @@ fn from_meter_file_to_verdict() {
     let (code, out, _) = home.run(AFTER, &judge);
     assert_eq!(code, 0);
     let doc: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(doc["schema"], "vatio.trial_verdict/v1");
+    assert_eq!(doc["schema"], "vatio.trial-verdict/v1");
     assert_eq!(doc["verdict"], "worked", "{out}");
     let moved = doc["moved"]["kwh_per_day"].as_f64().unwrap();
     assert!((moved - 1.8).abs() < 0.3, "{moved}");

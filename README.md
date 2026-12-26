@@ -104,7 +104,7 @@ $ vatio trial verdict trial.json meter.csv      # after the last day
 The verdict, on a real home from the data below with a 1.5 kWh load moved by the coin:
 
 ```console
-It worked · 03:00-06:00 instead of 20:00-23:00 · 14 days from 2026-11-27
+It worked · 03:00-06:00 instead of 20:00-23:00 · 14 days from Fri 27 Nov
 
   1.37 kWh a day moved from 20:00-23:00 to 03:00-06:00 on days of the new habit (95% interval 0.87 to 1.97).
 
@@ -123,7 +123,10 @@ It worked · 03:00-06:00 instead of 20:00-23:00 · 14 days from 2026-11-27
   on some days only moves less than 2 kWh on average.
 - **The length comes from your home.** vatio replays the test on your past readings and
   picks the shortest of 2, 4, 6 or 8 weeks with at least an 80% chance of a definite
-  answer. If none has it, it refuses and names the smallest shift it could settle.
+  answer. If none has it, it refuses and names the smallest shift it could settle. Homes
+  are more irregular in some seasons, so the chance it states is the lower of two: over all
+  your readings, and over the same dates a year ago, or the latest weeks if the file does
+  not go back that far. A file covering the last year gives the best plan.
 - **There is no peeking.** The verdict is refused until the test is over, because stopping
   on a good day makes chance look like success. A plan edited after the coins were flipped
   is refused too.
@@ -134,23 +137,25 @@ The meter file is the hourly CSV that distributors and [Datadis](https://datadis
 you download: columns `Fecha`, `Hora` and `Consumo_kWh` or `AE_kWh`, separated by
 semicolons, commas or tabs. A file that cannot be read for certain is refused. It is read
 on your computer and sent nowhere, and the supply code (CUPS) is never kept or shown.
-With `--json` the two documents are `vatio.trial_plan/v1` and `vatio.trial_verdict/v1`.
+With `--json` the two documents are `vatio.trial-plan/v1` and `vatio.trial-verdict/v1`.
 
-The method was checked on [real readings from 2,253 homes](https://zenodo.org/records/7362094)
+The method was checked on [real readings from 5,196 homes](https://zenodo.org/records/7362094)
 (GoiEner cooperative, CC BY 4.0), with shifts of 0.5, 1 and 2 kWh a day added to them and
 every day followed:
 
 | In the tests vatio agreed to run | Says it worked | Says it did not | Cannot tell |
 |---|---|---|---|
-| Nothing moved | 1% | 88% | 11% |
-| Exactly the smallest shift that counts was moved | 87% | 2% | 10% |
-| The same, with 3 in 10 days not followed | 52% | 12% | 36% |
+| Nothing moved | 1% | 93% | 6% |
+| Exactly the smallest shift that counts was moved | 93% | 2% | 5% |
+| The same, with 3 in 10 days not followed | 58% | 15% | 27% |
 
-Those tests ran in winter. The chance of an answer that the plan states is an average over
-the past year, and came out about 5 points too high there; in summer it was slightly too
-low. A home meter gives one total per hour, so the test cannot say which appliance moved,
-and it does not judge cuts in total use, which are too small against the daily variation
-to be seen reliably.
+Those tests ran in winter, when homes are most irregular. The plans stated a 93% chance of
+an answer, and 93% was reached. Over tests starting all year round, in the homes with a
+longer record, no season fell more than about 1 point short of what was stated.
+
+A home meter gives one total per hour, so the test cannot say which appliance moved, and
+it does not judge cuts in total use, which are too small against the daily variation to be
+seen reliably.
 
 ### The outlook
 
@@ -291,7 +296,8 @@ The JSON output is a contract:
 
 - **One object per run on stdout**, each naming its own version in `schema`
   (`vatio.prices/v1`, `vatio.now/v1`, `vatio.cheapest/v1`, `vatio.outlook/v1`,
-  `vatio.grid/v1`, `vatio.price-setter/v1`; errors are `vatio.error/v1`).
+  `vatio.grid/v1`, `vatio.trial-plan/v1`, `vatio.trial-verdict/v1`,
+  `vatio.price-setter/v1`; errors are `vatio.error/v1`).
   The schemas are committed under [`schema/`](schema) and a test fails if code and
   schema drift apart. From the first release on, fields are only ever added within a
   version, so ignore the ones you do not know.
