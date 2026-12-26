@@ -57,7 +57,7 @@ pub fn mean_over(slots: &[Slot], start: Timestamp, secs: i64) -> Option<f64> {
             weighted += s.value * (hi - lo) as f64;
         }
     }
-    (covered == secs).then(|| weighted / secs as f64)
+    (covered == secs).then_some(weighted / secs as f64)
 }
 
 /// Up to `top` windows of exactly `secs` seconds: the cheapest one, then the cheapest

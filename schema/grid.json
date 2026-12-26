@@ -2,13 +2,32 @@
   "$defs": {
     "Dataset": {
       "description": "What one upstream request supplied.",
-      "enum": [
-        "prices",
-        "demand",
-        "generation",
-        "emissions"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "prices",
+            "demand",
+            "generation",
+            "emissions"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "bids",
+          "description": "The bids of the day-ahead auction, offered and accepted.",
+          "type": "string"
+        },
+        {
+          "const": "units",
+          "description": "The names and countries of the bidding units.",
+          "type": "string"
+        },
+        {
+          "const": "interconnectors",
+          "description": "The capacity of the links with neighbouring countries, and what is left of it.",
+          "type": "string"
+        }
+      ]
     },
     "Demand": {
       "description": "Electricity demand, measured in near real time.",
@@ -41,7 +60,6 @@
         },
         "resolution_minutes": {
           "description": "Spacing of the readings in minutes. Null when only one reading exists yet.",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -161,7 +179,7 @@
           "type": "string"
         },
         "updated_at": {
-          "description": "When the publisher last updated this data. Cite it along with the name.",
+          "description": "When the publisher last updated this data. Cite it along with the name. Null when\nthe publisher does not say.",
           "format": "date-time",
           "type": [
             "string",

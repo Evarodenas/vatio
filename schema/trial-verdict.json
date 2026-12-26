@@ -1,0 +1,132 @@
+{
+  "$defs": {
+    "Estimate": {
+      "description": "An estimate with its 95% interval, in kWh a day.",
+      "properties": {
+        "high_kwh_per_day": {
+          "description": "Upper end of the interval.",
+          "format": "double",
+          "type": "number"
+        },
+        "kwh_per_day": {
+          "format": "double",
+          "type": "number"
+        },
+        "low_kwh_per_day": {
+          "description": "Lower end of the interval.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kwh_per_day",
+        "low_kwh_per_day",
+        "high_kwh_per_day"
+      ],
+      "type": "object"
+    },
+    "Verdict": {
+      "oneOf": [
+        {
+          "const": "worked",
+          "description": "Use moved to the new hours, by more than chance explains.",
+          "type": "string"
+        },
+        {
+          "const": "did_not_work",
+          "description": "The habit did not move the amount the plan set as success.",
+          "type": "string"
+        },
+        {
+          "const": "cannot_tell",
+          "description": "The readings fit both. This is not evidence that the habit does nothing.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What the meter says about a finished test.",
+  "properties": {
+    "at_least_kwh_per_day": {
+      "description": "The smallest shift that counts as success, as fixed in the plan.",
+      "format": "double",
+      "type": "number"
+    },
+    "change_in_new_hours": {
+      "$ref": "#/$defs/Estimate",
+      "description": "Change in the new hours on days of the new habit."
+    },
+    "change_in_usual_hours": {
+      "$ref": "#/$defs/Estimate",
+      "description": "Change in the usual hours on days of the new habit. Negative is less use."
+    },
+    "first_day": {
+      "description": "The date the first test day starts on, `YYYY-MM-DD`.",
+      "type": "string"
+    },
+    "length_days": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "moved": {
+      "$ref": "#/$defs/Estimate",
+      "description": "Use moved from the usual to the new hours on days of the new habit. Decides the\nverdict."
+    },
+    "net_change": {
+      "$ref": "#/$defs/Estimate",
+      "description": "Change in both together. Near zero when use only moved."
+    },
+    "new_hours": {
+      "type": "string"
+    },
+    "pairs_compared": {
+      "description": "Pairs of days with every needed hour measured, which are the ones compared.",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "pairs_planned": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema": {
+      "const": "vatio.trial-verdict/v1",
+      "description": "Always `vatio.trial-verdict/v1`.",
+      "type": "string"
+    },
+    "summary": {
+      "description": "The verdict in words. Quote this rather than rewording it.",
+      "type": "string"
+    },
+    "timezone": {
+      "const": "Europe/Madrid",
+      "description": "Always `Europe/Madrid`.",
+      "type": "string"
+    },
+    "usual_hours": {
+      "type": "string"
+    },
+    "verdict": {
+      "$ref": "#/$defs/Verdict"
+    }
+  },
+  "required": [
+    "schema",
+    "timezone",
+    "verdict",
+    "summary",
+    "usual_hours",
+    "new_hours",
+    "first_day",
+    "length_days",
+    "at_least_kwh_per_day",
+    "moved",
+    "change_in_usual_hours",
+    "change_in_new_hours",
+    "net_change",
+    "pairs_compared",
+    "pairs_planned"
+  ],
+  "title": "TrialVerdict",
+  "type": "object"
+}
