@@ -1,0 +1,163 @@
+{
+  "$defs": {
+    "Habit": {
+      "description": "What a test day asks for.",
+      "oneOf": [
+        {
+          "const": "new",
+          "description": "Run it in the new hours.",
+          "type": "string"
+        },
+        {
+          "const": "usual",
+          "description": "Run it in the usual hours, as before the test.",
+          "type": "string"
+        }
+      ]
+    },
+    "History": {
+      "description": "The past readings a plan was worked out from.",
+      "properties": {
+        "complete_days": {
+          "description": "Days in that range with every needed hour measured.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "First day of the readings used, `YYYY-MM-DD`.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Last day of the readings used, `YYYY-MM-DD`.",
+          "type": "string"
+        },
+        "usual_hours_kwh_per_day": {
+          "description": "Average use in the usual hours: the most that could be moved.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "complete_days",
+        "usual_hours_kwh_per_day"
+      ],
+      "type": "object"
+    },
+    "PlanDay": {
+      "properties": {
+        "day": {
+          "description": "The date this test day starts on, `YYYY-MM-DD`.",
+          "type": "string"
+        },
+        "habit": {
+          "$ref": "#/$defs/Habit"
+        },
+        "run_from": {
+          "description": "When to run it on this test day. In the new hours this may be the next morning.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "run_until": {
+          "description": "RFC 3339 timestamp carrying the Europe/Madrid UTC offset",
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "day",
+        "habit",
+        "run_from",
+        "run_until"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A coin-flip test of one habit, fixed before it starts.",
+  "properties": {
+    "at_least_kwh_per_day": {
+      "description": "The smallest shift that counts as success, averaged over the days of the new habit.",
+      "format": "double",
+      "type": "number"
+    },
+    "chance_of_answer_percent": {
+      "description": "The chance, in percent, that the test gives a definite answer: \"worked\" if the\nhabit moves `at_least_kwh_per_day`, \"did not work\" if it moves nothing. The lower\nof the two. From replaying the test on this home's past, with every day followed:\non all of it, and on the same season or the latest weeks, whichever is lower.",
+      "format": "double",
+      "type": "number"
+    },
+    "created_at": {
+      "description": "RFC 3339 timestamp carrying the Europe/Madrid UTC offset",
+      "format": "date-time",
+      "type": "string"
+    },
+    "day_starts_at": {
+      "description": "Clock time at which one test day ends and the next begins.",
+      "type": "string"
+    },
+    "days": {
+      "items": {
+        "$ref": "#/$defs/PlanDay"
+      },
+      "type": "array"
+    },
+    "ends_at": {
+      "description": "When the last test day ends. There is no verdict before this.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "first_day": {
+      "description": "The date the first test day starts on, `YYYY-MM-DD`.",
+      "type": "string"
+    },
+    "history": {
+      "$ref": "#/$defs/History"
+    },
+    "length_days": {
+      "description": "Number of test days. Half follow the new habit.",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "new_hours": {
+      "description": "The hours being tried instead.",
+      "type": "string"
+    },
+    "schema": {
+      "const": "vatio.trial-plan/v1",
+      "description": "Always `vatio.trial-plan/v1`.",
+      "type": "string"
+    },
+    "seed": {
+      "description": "The coin's seed. The days are derived from it and from the choices above.",
+      "type": "string"
+    },
+    "timezone": {
+      "const": "Europe/Madrid",
+      "description": "Always `Europe/Madrid`.",
+      "type": "string"
+    },
+    "usual_hours": {
+      "description": "The hours the use normally falls in, such as `20:00-23:00`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "timezone",
+    "created_at",
+    "usual_hours",
+    "new_hours",
+    "at_least_kwh_per_day",
+    "first_day",
+    "length_days",
+    "day_starts_at",
+    "ends_at",
+    "chance_of_answer_percent",
+    "history",
+    "seed",
+    "days"
+  ],
+  "title": "TrialPlan",
+  "type": "object"
+}

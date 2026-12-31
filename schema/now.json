@@ -2,13 +2,32 @@
   "$defs": {
     "Dataset": {
       "description": "What one upstream request supplied.",
-      "enum": [
-        "prices",
-        "demand",
-        "generation",
-        "emissions"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "prices",
+            "demand",
+            "generation",
+            "emissions"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "bids",
+          "description": "The bids of the day-ahead auction, offered and accepted.",
+          "type": "string"
+        },
+        {
+          "const": "units",
+          "description": "The names and countries of the bidding units.",
+          "type": "string"
+        },
+        {
+          "const": "interconnectors",
+          "description": "The capacity of the links with neighbouring countries, and what is left of it.",
+          "type": "string"
+        }
+      ]
     },
     "Level": {
       "description": "How the current price compares with the rest of today.",
@@ -126,7 +145,7 @@
           "type": "string"
         },
         "updated_at": {
-          "description": "When the publisher last updated this data. Cite it along with the name.",
+          "description": "When the publisher last updated this data. Cite it along with the name. Null when\nthe publisher does not say.",
           "format": "date-time",
           "type": [
             "string",
@@ -181,17 +200,15 @@
           "type": "null"
         }
       ],
-      "description": "The interval that follows, if published."
+      "description": "The interval that follows. Null when it is not published yet, or could not be\nchecked (see `warnings`)."
     },
     "rank": {
       "description": "1 = cheapest interval of today; equal prices share the better rank.",
-      "format": "uint32",
       "minimum": 0,
       "type": "integer"
     },
     "rank_of": {
-      "description": "Number of intervals today (`rank` is out of this).",
-      "format": "uint32",
+      "description": "Number of intervals today with a published price (`rank` is out of this).",
       "minimum": 0,
       "type": "integer"
     },
@@ -214,6 +231,13 @@
     "today": {
       "$ref": "#/$defs/PriceStats",
       "description": "Today's summary."
+    },
+    "warnings": {
+      "description": "Things that limited the answer, in plain words. Empty when nothing did.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
     }
   },
   "required": [
@@ -228,6 +252,7 @@
     "rank_of",
     "level",
     "today",
+    "warnings",
     "sources"
   ],
   "title": "Now",

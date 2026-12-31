@@ -258,6 +258,9 @@ pub fn now(doc: &Now) -> String {
         );
     }
     let _ = writeln!(out, "\n  today: {}", stats_line(m, &doc.today));
+    for warning in &doc.warnings {
+        let _ = writeln!(out, "  {RED}!{RED:#} {warning}");
+    }
     out.push_str(&credit(&doc.sources));
     out
 }

@@ -65,13 +65,19 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "The JSON error object written to stderr under `--json`.",
+  "description": "The JSON error object: written to stderr under `--json`, and the text of a failed\nMCP tool result.",
   "properties": {
     "error": {
       "$ref": "#/$defs/ErrorBody"
+    },
+    "schema": {
+      "const": "vatio.error/v1",
+      "description": "Always `vatio.error/v1`.",
+      "type": "string"
     }
   },
   "required": [
+    "schema",
     "error"
   ],
   "title": "ErrorReport",

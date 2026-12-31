@@ -73,6 +73,10 @@ impl Cache {
             .map(|dir| Self::at(dir.join("vatio")))
     }
 
+    pub(crate) fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
     fn path(&self, market: Market, day: Date) -> PathBuf {
         self.dir
             .join(format!("prices-{}-{day}.json", market.slug()))

@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use jiff::{Timestamp, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, Request, ResponseTemplate,
@@ -289,6 +289,7 @@ async fn unpublished_tomorrow_is_exit_3_with_a_structured_error() {
         (3, &Value::Null),
         "nothing on stdout when it fails"
     );
+    assert_eq!(err["schema"], "vatio.error/v1");
     assert_eq!(err["error"]["code"], "not_available");
     assert_eq!(err["error"]["retryable"], true);
     assert_eq!(
@@ -934,7 +935,17 @@ async fn schema_command_documents_every_output() {
     let env = Env::new("schema").await;
     let out = env.run(&["schema"]).await;
     let all: Value = serde_json::from_slice(&out.stdout).unwrap();
-    for name in ["prices", "now", "cheapest", "outlook", "grid", "error"] {
+    for name in [
+        "prices",
+        "now",
+        "cheapest",
+        "outlook",
+        "grid",
+        "trial-plan",
+        "trial-verdict",
+        "price-setter",
+        "error",
+    ] {
         assert_eq!(all[name]["type"], "object", "{name}");
     }
     assert!(
@@ -950,11 +961,21 @@ async fn schema_command_documents_every_output() {
 
 /// The committed schemas under `schema/` are the published contract. A change to an
 /// output type must show up there, in review. Regenerate with:
-/// `for n in prices now cheapest outlook grid error; do vatio schema $n > schema/$n.json; done`
+/// `for n in prices now cheapest outlook grid trial-plan trial-verdict price-setter error; do vatio schema $n > schema/$n.json; done`
 #[tokio::test(flavor = "multi_thread")]
 async fn committed_schemas_match_the_code() {
     let env = Env::new("schema-files").await;
-    for name in ["prices", "now", "cheapest", "outlook", "grid", "error"] {
+    for name in [
+        "prices",
+        "now",
+        "cheapest",
+        "outlook",
+        "grid",
+        "trial-plan",
+        "trial-verdict",
+        "price-setter",
+        "error",
+    ] {
         let path = format!("{}/schema/{name}.json", env!("CARGO_MANIFEST_DIR"));
         let committed: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let current: Value =
@@ -1044,12 +1065,16 @@ async fn mcp_server_exposes_the_same_documents_as_the_cli() {
             "get_current_price",
             "get_grid_status",
             "get_price_outlook",
-            "get_prices"
+            "get_prices",
+            "judge_habit_trial",
+            "plan_habit_trial"
         ]
     );
     for tool in tools {
+        // Planning a trial writes the plan to a file; everything else only reads.
         assert_eq!(
-            tool["annotations"]["readOnlyHint"], true,
+            tool["annotations"]["readOnlyHint"],
+            tool["name"] != "plan_habit_trial",
             "{}",
             tool["name"]
         );
@@ -1250,6 +1275,75 @@ async fn a_series_with_holes_is_incomplete_and_never_cached() {
         2,
         "an incomplete day is fetched again, not cached"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_part_of_a_day_says_so() {
+    let env = Env::new("partial").await;
+    // Only the last six hours of today have arrived; the clock reads 19:40.
+    let mut pvpc = values("2026-11-26", 3600, |i| 100.0 + i as f64);
+    pvpc.drain(..18);
+    env.publish("2026-11-26", envelope(pvpc, vec![])).await;
+    env.unpublished("2026-11-27").await;
+
+    let partly = "prices for 2026-11-26 are only partly published; the hours missing were left out";
+    for args in [&["now"][..], &["cheapest", "1h"]] {
+        let (code, doc, _) = env.json(args).await;
+        assert_eq!((code, &doc["warnings"]), (0, &json!([partly])), "{args:?}");
+        let human = env.run(args).await;
+        assert!(String::from_utf8(human.stdout).unwrap().contains(partly));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn now_tells_a_next_price_it_could_not_check_from_one_not_published() {
+    let mut env = Env::new("next").await;
+    env.now = "2026-11-26T22:30:00Z"; // 23:30, the last hour of the day
+    env.publish("2026-11-26", day_body("2026-11-26", &THURSDAY))
+        .await;
+    // Nothing is served for tomorrow, so asking for it fails.
+    let (code, doc, _) = env.json(&["now"]).await;
+    assert_eq!((code, &doc["next"]), (0, &Value::Null));
+    let warning = doc["warnings"][0].as_str().unwrap();
+    assert!(
+        warning.starts_with("could not check prices for 2026-11-27: "),
+        "{warning}"
+    );
+
+    env.unpublished("2026-11-27").await;
+    let (code, doc, _) = env.json(&["now"]).await;
+    assert_eq!((code, &doc["next"]), (0, &Value::Null));
+    assert_eq!(doc["warnings"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn now_does_not_call_a_later_interval_the_next_one() {
+    let mut env = Env::new("next-gap").await;
+    env.now = "2026-11-26T22:30:00Z";
+    env.publish("2026-11-26", day_body("2026-11-26", &THURSDAY))
+        .await;
+    // Tomorrow has arrived without its first hour.
+    let mut pvpc = values("2026-11-27", 3600, |_| 90.0);
+    pvpc.remove(0);
+    env.publish("2026-11-27", envelope(pvpc, vec![])).await;
+    let (code, doc, _) = env.json(&["now"]).await;
+    assert_eq!((code, &doc["next"]), (0, &Value::Null));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn schemas_use_only_standard_integer_formats() {
+    // MCP clients log a warning for every format they do not know.
+    let env = Env::new("formats").await;
+    let mut requests = mcp_initialize().to_vec();
+    requests.push(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let tools = mcp_session(&env, requests).await;
+    let schemas = env.run(&["schema"]).await.stdout;
+    for text in [
+        json!(tools).to_string(),
+        String::from_utf8(schemas).unwrap(),
+    ] {
+        assert!(!text.contains("uint"), "{text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1606,8 +1700,9 @@ const SUNDAYS_TO_22: [&str; 12] = [
 
 /// The real hourly PVPC prices for 1 September to 27 November 2026, in REData's shape.
 /// Every request to the price widget that no other mock answers gets the part of them
-/// that lies inside the range it asks for. A range of more than 31 days gets what the
-/// live API gave for one of 120 days, HTTP 400, which fails the run and its test.
+/// that lies inside the range it asks for. A range that reaches a calendar month past its
+/// first day gets what the live API gives for one, HTTP 400, which fails the run and its
+/// test.
 async fn serve_real_prices(env: &Env) {
     let prices = fixture("redata_prices_pvpc_2026-09-01_11-27.json");
     let refusal = fixture("redata_error_bad_request_400.json");
@@ -1620,8 +1715,8 @@ async fn serve_real_prices(env: &Env) {
                 value[..10].to_owned()
             };
             let (first, last) = (day("start_date"), day("end_date"));
-            let span = last.parse::<Date>().unwrap() - first.parse::<Date>().unwrap();
-            if span.get_days() + 1 > 31 {
+            let month_on = first.parse::<Date>().unwrap() + 1.month();
+            if last.parse::<Date>().unwrap() >= month_on {
                 return ResponseTemplate::new(400).set_body_json(&refusal);
             }
             let mut body = prices.clone();
@@ -1758,20 +1853,19 @@ async fn outlook_searches_published_and_estimated_days_on_real_prices() {
 
     // A cold cache costs five requests: today, tomorrow, and three for the past days
     // to estimate from. Twelve Sundays reach back to 6 September, 81 days before
-    // today, and REData refuses hourly ranges much longer than a month, so no request
-    // covers more than 31 days. Each ends at the newest day still wanted and starts
-    // at the oldest one within reach. The first brings all twelve weekdays and four
-    // Saturdays and Sundays, so the other two are for the eight Saturdays and Sundays
-    // still to find: they start on a Saturday and end on a Sunday, and the last goes
-    // back to the first Saturday of the 90 days before today.
+    // today, and REData refuses hourly ranges that reach a calendar month past their
+    // first day, so no request covers more than 28 days. Each ends at the newest day
+    // still wanted and starts at the oldest one within reach. The first brings all
+    // twelve weekdays and four Saturdays and Sundays, so the other two are for the eight
+    // Saturdays and Sundays still to find: they start on a Saturday and end on a Sunday.
     assert_eq!(
         queries(&env).await,
         [
             "start_date=2026-11-26T00:00&end_date=2026-11-26T23:59&time_trunc=hour",
             "start_date=2026-11-27T00:00&end_date=2026-11-27T23:59&time_trunc=hour",
-            "start_date=2026-10-26T00:00&end_date=2026-11-25T23:59&time_trunc=hour",
-            "start_date=2026-09-26T00:00&end_date=2026-10-25T23:59&time_trunc=hour",
-            "start_date=2026-08-29T00:00&end_date=2026-09-20T23:59&time_trunc=hour",
+            "start_date=2026-10-29T00:00&end_date=2026-11-25T23:59&time_trunc=hour",
+            "start_date=2026-10-03T00:00&end_date=2026-10-25T23:59&time_trunc=hour",
+            "start_date=2026-09-05T00:00&end_date=2026-09-27T23:59&time_trunc=hour",
         ]
     );
     let sources = doc["sources"].as_array().unwrap();
@@ -1907,6 +2001,33 @@ async fn outlook_takes_any_duration_and_its_best_window_may_cross_midnight() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn outlook_says_so_when_a_published_day_has_holes() {
+    let mut env = Env::new("outlook-partial").await;
+    env.now = OUTLOOK_NOW;
+    serve_real_prices(&env).await;
+    let mut pvpc = values("2026-11-27", 3600, |_| 90.0);
+    pvpc.remove(5);
+    env.publish("2026-11-27", envelope(pvpc, vec![])).await;
+    let (code, doc, _) = env.json(&["outlook", "3h"]).await;
+    assert_eq!(code, 0);
+    assert_eq!(
+        doc["warnings"],
+        json!(["prices for 2026-11-27 are only partly published; the hours missing were left out"])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn outlook_never_asks_for_a_range_the_live_api_refuses() {
+    // On this evening the 31 days before today start on 26 September, and the live API
+    // answers HTTP 400 to 26 September to 26 October: September has 30 days.
+    let mut env = Env::new("outlook-range").await;
+    env.now = "2026-10-27T21:30:00Z";
+    serve_real_prices(&env).await;
+    let (code, _, err) = env.json(&["outlook", "3h"]).await;
+    assert_eq!((code, err), (0, Value::Null));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn outlook_asks_only_for_the_past_days_its_estimates_need() {
     // 22:30 on Saturday 21 November, with Sunday published: the five days after are
     // Monday to Friday, and the twelve weekdays to estimate them from are all in the
@@ -1923,7 +2044,7 @@ async fn outlook_asks_only_for_the_past_days_its_estimates_need() {
         [
             "start_date=2026-11-21T00:00&end_date=2026-11-21T23:59&time_trunc=hour",
             "start_date=2026-11-22T00:00&end_date=2026-11-22T23:59&time_trunc=hour",
-            "start_date=2026-10-21T00:00&end_date=2026-11-20T23:59&time_trunc=hour",
+            "start_date=2026-10-26T00:00&end_date=2026-11-20T23:59&time_trunc=hour",
         ]
     );
     let monday = &doc["days"][2];
